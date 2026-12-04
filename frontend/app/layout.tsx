@@ -1,34 +1,45 @@
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
+import { Plus_Jakarta_Sans, Source_Code_Pro } from 'next/font/google';
 import './globals.css';
-import { AppProvider } from './lib/context';
-import SmoothScroll from './components/SmoothScroll';
+import { SessionAndToastProvider } from './lib/state/SessionContext';
+import { MotionProvider } from './components/motion/MotionPrimitives';
+import { PublicSmoothScroll } from './components/motion/PublicSmoothScroll';
+
+const plusJakartaSans = Plus_Jakarta_Sans({
+  subsets: ['latin'],
+  weight: ['400', '500', '600', '700', '800'],
+  variable: '--font-jakarta',
+  display: 'swap',
+});
+
+const sourceCodePro = Source_Code_Pro({
+  subsets: ['latin'],
+  weight: ['400', '500', '600', '700'],
+  variable: '--font-source-code',
+  display: 'swap',
+});
 
 export const metadata: Metadata = {
   title: 'Cireng Cangkeling — Sistem Informasi Manajemen & POS',
-  description: 'Aplikasi Manajemen Operasional, Kasir POS, dan Inventaris Cireng Cangkeling',
+  description: 'Aplikasi Manajemen Operasional, Kasir POS, dan Katalog Cireng Cangkeling',
   icons: {
-    icon: '/logo-brand.png',
+    icon: '/images/logo-cireng-cangkeling.png',
   },
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="id" className="h-full antialiased">
-      <head>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-        <link
-          rel="stylesheet"
-          href="https://fonts.googleapis.com/css2?family=Montserrat:wght@500;600;700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
-        />
-      </head>
-      <body className="min-h-full flex flex-col font-sans bg-[#FFF7ED] text-[#0B1C30]">
-        <AppProvider>
-          <SmoothScroll>
-            {children}
-          </SmoothScroll>
-        </AppProvider>
+    <html
+      lang="id"
+      className={`h-full antialiased ${plusJakartaSans.variable} ${sourceCodePro.variable}`}
+    >
+      <body className="min-h-full flex flex-col font-sans bg-[#FAF5FA] text-[#231821]">
+        <MotionProvider>
+          <SessionAndToastProvider>
+            <PublicSmoothScroll>{children}</PublicSmoothScroll>
+          </SessionAndToastProvider>
+        </MotionProvider>
       </body>
     </html>
   );

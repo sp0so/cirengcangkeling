@@ -40,7 +40,11 @@
     "**/*.tsx",
     "../backend/**/*.ts",
     "../.next/types/**/*.ts",
-    "../.next/dev/types/**/*.ts"
+    "../.next/dev/types/**/*.ts",
+    ".next-sandbox/types/**/*.ts",
+    ".next-sandbox/dev/types/**/*.ts",
+    ".next-dev-verification/types/**/*.ts",
+    ".next-dev-verification/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules"

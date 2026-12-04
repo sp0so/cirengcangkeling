@@ -1,5 +1,5 @@
 import { redirect } from 'next/navigation';
 
-export default function KasirRootPage() {
-  redirect('/kasir/dashboard');
+export default function KasirRootRedirectPage() {
+  redirect('/kasir/pos');
 }

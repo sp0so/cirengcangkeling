@@ -1,133 +1,73 @@
-# Cireng Cangkeling — Sistem Informasi Manajemen & POS
+# Cireng Cangkeling — Sistem Informasi Manajemen & POS (v2.4)
 
-Aplikasi Sistem Informasi Manajemen (SIM) dan Point of Sales (POS) untuk **Cireng Cangkeling**, diimplementasikan menggunakan **Next.js (App Router)**, **TypeScript**, dan **Tailwind CSS** dengan kepatuhan penuh terhadap spesifikasi desain Figma Dev Mode dan dokumen referensi `design.md`.
-
----
-
-## 🎨 Desain & Identitas Visual (Design Tokens)
-
-Sistem mengadopsi palet warna hangat dan ramah sesuai brand Cireng Cangkeling:
-- **Cream Canvas**: `#FFF7ED` (latar belakang utama)
-- **Deep Button Magenta**: `#732662` (tombol aksi utama, header navigasi)
-- **Secondary Magenta**: `#A24F9D` (aksen interaktif, hover state)
-- **Dark Navy**: `#0B1C30` (teks utama, kontras tinggi)
-- **Muted Brown**: `#5B403D` (teks sekunder, label, border)
-- **Alert / Danger**: `#BA1A1A` (peringatan stok kritis, selisih kas minus)
-- **Success Green**: `#16A34A` (status normal, transaksi sukses)
-- **Tipografi**: Heading menggunakan **Montserrat**, body teks menggunakan **Plus Jakarta Sans**.
-- **Motion & Transisi**: Menggunakan durasi token standar (`--motion-fast: 150ms`, `--motion-base: 250ms`, `--motion-slow: 400ms`) dengan kurva easing natural dan dukungan penuh `prefers-reduced-motion`.
+Aplikasi web manajemen operasional, kasir POS, konsolidasi penjualan marketplace, dan katalog publik untuk UMKM **Cireng Cangkeling**, dibangun dengan **Next.js 16 (App Router)**, **React 19**, **TypeScript**, **Tailwind CSS v4**, dan **Supabase**.
 
 ---
 
-## 🚀 Menjalankan Aplikasi
+## Dokumen Spesifikasi Otoritatif (v2.4)
 
-### 1. Prasyarat
-- Node.js versi 18 atau lebih baru.
-- npm / pnpm / yarn.
+- [docs/PRD.md](docs/PRD.md) — Product Requirements Document (`R01`–`R13`, ruang lingkup, keputusan terbuka)
+- [docs/SRS.md](docs/SRS.md) — Software Requirements Specification (`F01`–`F15`, kontrak integrasi, permission, keamanan & test matrix `T01`–`T12`)
+- [docs/Design.md](docs/Design.md) — UI/UX Design Specification & token Design System `S02`
 
-### 2. Mode Pengembangan (Development)
+---
+
+## Identitas Visual & Design System (`S02`)
+
+Mengikuti arah desain **Modern Brand-Centric Premium Soft Glass UI**:
+- **Primary Brand Purple**: `#A04D9B` (`deep-purple`: `#7D3578`, `dark-purple`: `#572154`, `very-light-purple`: `#F6ECF5`)
+- **Primary Action Yellow**: `#FAEA10` (teks kontras tinggi `#241022`)
+- **Base Surface**: `#FEFEFE` (`surface-container-low`: `#FAF5FA`, `on-surface`: `#231821`)
+- **Tipografi**: **Plus Jakarta Sans** untuk display/heading/body/label, dan **Source Code Pro** (`tabular-nums`) untuk kode transaksi, timestamp, dan angka finansial
+- **Motion & Interaksi**: Token durasi S02 (`150ms` state-change, `250ms` surface-enter, `180ms` surface-exit), GSAP (`ScrollTrigger` + `SplitText`), Motion, dan Lenis Smooth Scroll (khusus halaman publik) dengan kepatuhan penuh `prefers-reduced-motion`
+
+---
+
+## Arsitektur Layar Target (15 Layar + S02)
+
+| Kelompok | Kode | Layar | Rute Target |
+|---|---|---|---|
+| **Publik** | `P01` | Beranda | `/` |
+| **Publik** | `P02` | Menu Produk | `/menu` |
+| **Publik** | `P03` | Cara Pesan | `/cara-pesan` |
+| **Auth** | `S01` | Login | `/login` |
+| **Owner** | `O01` | Dashboard | `/dashboard` |
+| **Owner** | `O02` | Produk | `/produk` |
+| **Owner** | `O03` | Persediaan | `/persediaan` |
+| **Owner** | `O04` | Penjualan | `/penjualan` |
+| **Owner** | `O05` | Keuangan | `/keuangan` |
+| **Owner** | `O06` | Laporan | `/laporan` |
+| **Owner** | `O08` | Impor Laporan (ShopeeFood, Shopee, GoFood, GrabFood) | `/impor-laporan` |
+| **Owner** | `O07` | Pengaturan | `/pengaturan` |
+| **Kasir** | `K01` | Kasir / POS | `/kasir/pos` |
+| **Kasir** | `K02` | Riwayat Transaksi | `/kasir/riwayat` |
+| **Kasir** | `K03` | Shift Saya | `/kasir/shift` |
+| **Referensi** | `S02` | Consolidated Design System | *(bukan route aplikasi)* |
+
+---
+
+## Peran & Otorisasi
+
+- **Pengunjung Publik**: Anonim (tanpa login), membaca katalog produk aktif & info pemesanan eksternal.
+- **Owner (`owner`)**: Akses penuh ke manajemen produk, persediaan, produksi, penjualan, keuangan, laporan, impor marketplace, dan pengaturan pengguna.
+- **Kasir (`kasir`)**: Akses ke POS, riwayat transaksi sendiri, dan buka/tutup shift sendiri. Izin opsional `stock_receive` dan `production_record` bersifat *default off* dan hanya dikelola Owner melalui server.
+- Role diverifikasi di server melalui Supabase Auth & RLS; tidak ada pengalihan peran sisi klien.
+
+---
+
+## Menjalankan Proyek
+
+Prasyarat: Node.js 18+ dan variabel lingkungan pada `frontend/.env.local` (lihat [frontend/.env.example](frontend/.env.example)).
+
 ```bash
+# Mode pengembangan (workspace frontend)
 npm run dev
-```
-Akses di browser pada: [http://localhost:3000](http://localhost:3000)
 
-### 3. Build Produksi & Menjalankan Server
-```bash
+# Verifikasi kualitas
+npm run typecheck
+npm run lint
+npm run test
 npm run build
-npm start
 ```
 
----
-
-## 👥 Akun & Peran Pengguna (Role-Based Access)
-
-Aplikasi memiliki autentikasi dan otorisasi terintegrasi:
-
-| Peran | Username / Akun | Akses Menu & Fitur |
-|---|---|---|
-| **Owner / Pemilik** | `owner` (Password: apa saja / klik tombol Owner) | Akses menyeluruh ke semua modul: Dashboard Eksekutif, Data Master (Produk, Bahan Baku, Supplier, Resep), Operasional (Stok, Pembelian, Produksi, Opname), Marketplace Omnichannel, Manajemen Keuangan, Laporan Bisnis, Shift Audit, dan Pengaturan. |
-| **Kasir** | `kasir` (Password: apa saja / klik tombol Kasir) | Akses operasional harian: Kasir Dashboard, Terminal Kasir POS, Riwayat Transaksi Kasir, dan Manajemen Buka/Tutup Shift. |
-
-> **Fitur Switcher Cepat**: Di bagian Header atas, terdapat pill switcher `Peran: Owner / Kasir` untuk mempermudah simulasi dan pengujian alur peran tanpa perlu logout berulang kali.
-
----
-
-## 🔑 Fitur Utama & Logika Bisnis
-
-### 1. Terminal Kasir (POS) & Buka/Tutup Shift
-- **Aturan Sesi Kasir Tunggal (Single Active Session)**: Kasir harus membuka shift terlebih dahulu dengan memasukkan **Modal Awal** sebelum dapat memproses transaksi di POS.
-- **Kasir Owner Terkunci**: Saat shift kasir sedang aktif, mode Kasir Owner otomatis dikunci dengan banner pengingat agar pembukuan laci kas fisik tidak bercampur.
-- **Rekonsiliasi Kas Fisik**: Saat menutup shift, kasir memasukkan jumlah uang fisik hasil penghitungan laci. Sistem secara otomatis menghitung selisih (*Surplus* / *Minus* / *Pas*).
-- **Audit Force-Close**: Owner dapat melakukan penutupan darurat (*force close*) shift kasir yang tertinggal dengan kewajiban mengisi alasan audit.
-- **Struk Thermal Cetak**: Faktur struk kasir dengan layout thermal 58mm/80mm siap cetak ke printer kasir fisik maupun simpan PDF.
-
-### 2. Marketplace Omnichannel (Shopee, Tokopedia, TikTok Shop)
-- **Simulator Import 6-Tahap**: Mengunggah data penjualan marketplace dengan visual feedback interaktif (Upload ➔ Parsing ➔ Pemetaan SKU ➔ Validasi Format ➔ Kalkulasi Pendapatan ➔ Sinkronisasi).
-- **Pemisahan Stok Fisik**: Transaksi marketplace **tidak memotong stok fisik toko**, menjaga integritas stok laci toko offline.
-- **Master Penjualan Terkonsolidasi**: Laporan gabungan antara POS Offline dan Marketplace dengan filter channel dan rentang tanggal.
-
-### 3. Operasional & Manajemen Rantai Pasok
-- **Data Master Bahan Baku & Resep**: Bahan baku dengan ambang batas minimum dan indikator status stok kritis.
-- **Kalkulasi Otomatis HPP**: Menghitung estimasi HPP per porsi berdasarkan komposisi bahan baku dalam resep.
-- **Pengadaan (Pembelian)**: Alur Purchase Order (PO) ke supplier yang langsung menambah stok bahan baku secara reaktif.
-- **Jadwal Produksi**: Pencatatan batch produksi cireng yang memotong bahan baku dan menambahkan stok produk jadi siap jual.
-- **Penyesuaian Stok (Stock Opname)**: Audit pergerakan barang dan pencatatan selisih inventaris fisik.
-
-### 4. Manajemen Keuangan & Laporan
-- **Buku Kas & Pengeluaran**: Pencatatan arus kas masuk dan operasional keluar (gaji, listrik, sewa, kemasan, dll).
-- **Estimasi Laba / Rugi**: Analisis P&L (*Profit & Loss*) yang transparan dengan label estimasi HPP.
-- **5 Modul Laporan Lengkap**: Laporan Penjualan, Pembelian, Persediaan, Produksi, dan Laporan Keuangan Bulanan dengan tombol cetak dan ekspor.
-
----
-
-## 📁 Struktur Halaman & Rute (App Router)
-
-```text
-frontend/app/
-├── login/                    # Frame 140:251 Login Page
-├── dashboard/                # Frame 6:164 Dashboard Owner
-├── data-master/
-│   ├── produk/               # Katalog Produk & Kategori
-│   ├── bahan-baku/           # Frame 6:799 Manajemen Bahan Baku
-│   ├── supplier/             # Data Mitra Supplier
-│   └── resep/                # Resep & Kalkulasi HPP
-├── operasional/
-│   ├── stok-produk/          # Frame 6:1438 Stok Produk Jadi
-│   ├── pembelian/            # Pengadaan Bahan Baku (PO)
-│   ├── produksi/             # Rencana & Riwayat Produksi
-│   └── penyesuaian-stok/     # Frame 6:2873 Stock Opname
-├── penjualan/
-│   ├── transaksi/            # Frame 6:3562 Riwayat Transaksi Owner
-│   ├── shift/                # Monitor Shift & Force-Close
-│   ├── manajemen-kasir/      # Daftar Karyawan Kasir
-│   └── kasir-owner/          # Akses POS Khusus Owner (Locked Guard)
-├── kasir/
-│   ├── dashboard/            # Frame 127:1661 Dashboard Kasir
-│   ├── pos/                  # Terminal Kasir & Struk Thermal
-│   ├── riwayat/              # Frame 127:485 Riwayat Shift Kasir
-│   └── shift/                # Buka & Tutup Shift (Rekonsiliasi Kas)
-├── marketplace/
-│   ├── import/               # Simulator Import 6-Tahap
-│   ├── riwayat/              # Log Batch Import Marketplace
-│   └── master-penjualan/     # Konsolidasi Omnichannel POS + MP
-├── keuangan/
-│   ├── pengeluaran/          # Frame 6:4480 Biaya Operasional
-│   ├── catatan/              # Buku Kas Masuk/Keluar
-│   ├── hpp/                  # Analisis HPP & Margin Produk
-│   └── estimasi-laba/        # Laba Rugi Komprehensif
-├── laporan/
-│   ├── keuangan/             # Frame 6:5179 Laporan Keuangan Bulanan
-│   ├── penjualan/            # Laporan Transaksi Penjualan
-│   ├── pembelian/            # Laporan Pengadaan Bahan Baku
-│   ├── persediaan/           # Laporan Mutasi & Nilai Stok
-│   └── produksi/             # Laporan Hasil Produksi
-└── pengaturan/
-    └── profil/               # Frame 6:6641 Profil Usaha & Format Struk
-```
-
----
-
-## 🛠️ Verifikasi Kualitas
-- **TypeScript**: 0 error (`npx tsc --noEmit` sukses).
-- **Next.js Production Build**: 35 rute statis ter-generate tanpa peringatan kompilasi.
-- **Aksesibilitas**: Kontras warna WCAG AA, dukungan keyboard, dan transisi ramah motion.
+Akses aplikasi lokal di [http://localhost:3000](http://localhost:3000).
