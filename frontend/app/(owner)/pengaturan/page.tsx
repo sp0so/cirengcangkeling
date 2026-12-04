@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useIsolatedSandboxPreview } from '../../lib/useIsolatedSandboxPreview';
-import { ownerAdapter } from '../../lib/adapters/ownerAdapter';
+import { ownerService } from '@backend/services/ownerService';
 import type { BusinessProfileSettingsDTO, UserPermissions, UserSession } from '../../lib/contracts';
 import { useSessionAndToast } from '../../lib/state/SessionContext';
 import { Card } from '../../components/ui/Card';
@@ -63,8 +63,8 @@ export default function OwnerSettingsPage() {
 
     try {
       const [p, staff] = await Promise.all([
-        ownerAdapter.getSettingsProfile(),
-        ownerAdapter.listStaffAccounts(),
+        ownerService.getSettingsProfile(),
+        ownerService.listStaffAccounts(),
       ]);
       setProfile(p);
       setBizName(p.name);
@@ -94,7 +94,7 @@ export default function OwnerSettingsPage() {
     }
     setSavingProfile(true);
     try {
-      await ownerAdapter.saveBusinessProfile({
+      await ownerService.saveBusinessProfile({
         name: bizName,
         slogan: bizSlogan,
         address: bizAddress,
@@ -120,7 +120,7 @@ export default function OwnerSettingsPage() {
     }
 
     try {
-      await ownerAdapter.updateCashierPermissions(account.id, nextPerm, nextActive);
+      await ownerService.updateCashierPermissions(account.id, nextPerm, nextActive);
       await loadSettings();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal memperbarui izin kasir.', 'error');
@@ -137,7 +137,7 @@ export default function OwnerSettingsPage() {
 
     setCreatingCashier(true);
     try {
-      await ownerAdapter.createCashierAccount({
+      await ownerService.createCashierAccount({
         fullName: newCashierName,
         email: newCashierEmail,
         password: newCashierPass,

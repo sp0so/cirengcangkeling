@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { getSandboxScreen, getSandboxScreenForPath } from '../../lib/devSandbox';
 import { useIsolatedSandboxPreview } from '../../lib/useIsolatedSandboxPreview';
-import { ownerAdapter } from '../../lib/adapters/ownerAdapter';
+import { ownerService } from '@backend/services/ownerService';
 import type { OwnerDashboardDTO } from '../../lib/contracts';
 import { formatCurrency, formatNumber } from '../../lib/formatters';
 import { Card, KpiCard } from '../../components/ui/Card';
@@ -42,7 +42,7 @@ export default function OwnerDashboardPage() {
     }
 
     try {
-      const overview = await ownerAdapter.getDashboardOverview();
+      const overview = await ownerService.getDashboardOverview();
       setData(overview);
     } catch (err) {
       setError(

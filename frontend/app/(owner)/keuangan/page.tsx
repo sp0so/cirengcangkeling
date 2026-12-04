@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { useIsolatedSandboxPreview } from '../../lib/useIsolatedSandboxPreview';
-import { ownerAdapter } from '../../lib/adapters/ownerAdapter';
+import { ownerService } from '@backend/services/ownerService';
 import type { ExpenseDTO, FinanceSummaryDTO, ReportFilter } from '../../lib/contracts';
 import { formatCurrency, formatNumber } from '../../lib/formatters';
 import { useSessionAndToast } from '../../lib/state/SessionContext';
@@ -65,7 +65,7 @@ export default function OwnerFinancePage() {
     }
 
     try {
-      const res = await ownerAdapter.getFinanceSummary(buildDateRange(preset));
+      const res = await ownerService.getFinanceSummary(buildDateRange(preset));
       setSummary(res.summary);
       setExpenses(res.expenses);
     } catch (err) {
@@ -93,7 +93,7 @@ export default function OwnerFinancePage() {
 
     setSaving(true);
     try {
-      await ownerAdapter.createExpense({
+      await ownerService.createExpense({
         category,
         paymentMethod,
         amount: Number(amount),

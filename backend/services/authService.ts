@@ -1,5 +1,5 @@
 import { createClient } from '@backend/supabase/client';
-import type { ApiError, AppRole, UserSession } from '../contracts';
+import type { ApiError, AppRole, UserSession } from '@/app/lib/contracts';
 
 function makeAuthError(code: ApiError['code'], message: string): ApiError & Error {
   const err = new Error(message) as ApiError & Error;
@@ -7,7 +7,7 @@ function makeAuthError(code: ApiError['code'], message: string): ApiError & Erro
   return err;
 }
 
-export const authAdapter = {
+export const authService = {
   async loginWithRole(
     roleSelected: AppRole,
     email: string,
@@ -39,7 +39,7 @@ export const authAdapter = {
 
     const { data: profile, error: profileError } = await supabase
       .from('profiles')
-      .select('id, email, full_name, role, is_active')
+      .select('id, email, full_name, role, is_active, can_receive_stock, can_record_production')
       .eq('id', authData.user.id)
       .single();
 
@@ -68,8 +68,8 @@ export const authAdapter = {
       isActive: Boolean(profile.is_active),
       // BACKEND REQUIRED: Read stock_receive & production_record once added to profiles/RLS
       permissions: {
-        stockReceive: actualRole === 'owner',
-        productionRecord: actualRole === 'owner',
+        stockReceive: actualRole === 'owner' || Boolean(profile.can_receive_stock),
+        productionRecord: actualRole === 'owner' || Boolean(profile.can_record_production),
       },
     };
   },
@@ -90,7 +90,7 @@ export const authAdapter = {
 
     const { data: profile, error } = await supabase
       .from('profiles')
-      .select('id, email, full_name, role, is_active')
+      .select('id, email, full_name, role, is_active, can_receive_stock, can_record_production')
       .eq('id', user.id)
       .single();
 
@@ -106,8 +106,8 @@ export const authAdapter = {
       role: actualRole,
       isActive: Boolean(profile.is_active),
       permissions: {
-        stockReceive: actualRole === 'owner',
-        productionRecord: actualRole === 'owner',
+        stockReceive: actualRole === 'owner' || Boolean(profile.can_receive_stock),
+        productionRecord: actualRole === 'owner' || Boolean(profile.can_record_production),
       },
     };
   },

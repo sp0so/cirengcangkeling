@@ -1,6 +1,6 @@
 import { createClient } from '@backend/supabase/client';
-import { formatSequentialCode } from '../calculations';
-import { parseReportCSV } from '../csvParser';
+import { formatSequentialCode } from '@/app/lib/calculations';
+import { parseReportCSV } from '@/app/lib/csvParser';
 import type {
   BusinessProfileSettingsDTO,
   ExpenseDTO,
@@ -23,7 +23,7 @@ import type {
   StockMovementDTO,
   UserPermissions,
   UserSession,
-} from '../contracts';
+} from '@/app/lib/contracts';
 
 function toLocalIsoDate(date: Date): string {
   const yyyy = date.getFullYear();
@@ -32,7 +32,7 @@ function toLocalIsoDate(date: Date): string {
   return `${yyyy}-${mm}-${dd}`;
 }
 
-export const ownerAdapter = {
+export const ownerService = {
   async getDashboardOverview(): Promise<OwnerDashboardDTO> {
     const supabase = createClient();
     const today = new Date();
@@ -348,17 +348,36 @@ export const ownerAdapter = {
     };
   },
 
-  // BACKEND REQUIRED: Atomic purchase receipt RPC with idempotency & optional cash expense link
   async receivePurchase(input: PurchaseInput): Promise<{ movementId: string }> {
     if (!input.itemId || !Number.isFinite(input.quantity) || input.quantity <= 0 || !input.idempotencyKey) {
       throw new Error('Item, kuantitas (> 0), dan kunci idempotensi pembelian wajib valid.');
     }
-    throw new Error(
-      'BACKEND REQUIRED: Pencatatan pembelian & penerimaan stok atomik (receive_purchase_batch RPC dengan idempotensi) belum tersedia di server.'
-    );
+
+    const supabase = createClient();
+    const { data, error } = await supabase.rpc('record_purchase_receipt', {
+      p_items: [
+        {
+          raw_material_id: input.itemId,
+          quantity: input.quantity,
+          unit_price: input.unitCost ?? 0,
+        },
+      ],
+      p_purchase_date: input.purchaseDate || null,
+      p_payment_status: input.paymentStatus || 'paid',
+      p_payment_method: input.paymentMethod || 'transfer',
+      p_notes: input.supplierName?.trim() ? `Supplier: ${input.supplierName.trim()}` : null,
+      p_idempotency_key: input.idempotencyKey,
+    });
+
+    if (error) {
+      throw new Error(error.message || 'Gagal mencatat penerimaan pembelian.');
+    }
+
+    return {
+      movementId: String((data as { purchase_id?: string })?.purchase_id || ''),
+    };
   },
 
-  // BACKEND REQUIRED: Extend execute_production_batch RPC to support non-recipe manual materials
   async executeProduction(input: ProductionInput): Promise<{ productionId: string; batchNumber: string }> {
     if (!input.productId || input.actualOutput <= 0) {
       throw new Error('Produk dan jumlah hasil produksi wajib valid.');
@@ -370,18 +389,6 @@ export const ownerAdapter = {
       throw new Error('Sesi autentikasi berakhir.');
     }
 
-    const { data: recipeRow } = await supabase
-      .from('recipes')
-      .select('id')
-      .eq('product_id', input.productId)
-      .maybeSingle();
-
-    if (!recipeRow) {
-      throw new Error(
-        'BACKEND REQUIRED: Produk ini belum memiliki resep standar. RPC execute_production_batch saat ini memerlukan resep; backend perlu diperluas untuk input bahan baku manual tanpa resep.'
-      );
-    }
-
     const adjustments = input.materials.map((m) => ({
       raw_material_id: m.rawMaterialId,
       actual_quantity: m.actualQuantity,
@@ -391,7 +398,7 @@ export const ownerAdapter = {
       p_product_id: input.productId,
       p_planned_quantity: Math.round(input.actualOutput),
       p_actual_quantity: Math.round(input.actualOutput),
-      p_raw_material_adjustments: adjustments,
+      p_raw_material_adjustments: adjustments.length > 0 ? adjustments : null,
       p_notes: input.notes?.trim() || null,
       p_user_id: userRes.user.id,
     });
@@ -406,14 +413,73 @@ export const ownerAdapter = {
     };
   },
 
-  // BACKEND REQUIRED: Atomic stock adjustment RPC with row lock and negative-stock rejection
   async adjustStock(input: StockAdjustmentInput): Promise<{ movementId: string }> {
     if (!input.itemId || !Number.isFinite(input.delta) || input.delta === 0 || !input.reason.trim() || !input.idempotencyKey) {
       throw new Error('Item, selisih perubahan (!= 0), alasan, dan kunci idempotensi penyesuaian wajib diisi.');
     }
-    throw new Error(
-      'BACKEND REQUIRED: RPC penyesuaian stok atomik dengan validasi anti-minus dan log audit belum tersedia di server.'
-    );
+
+    const supabase = createClient();
+    const { data: userRes } = await supabase.auth.getUser();
+    if (!userRes.user) {
+      throw new Error('Sesi autentikasi berakhir.');
+    }
+
+    const targetTable = input.itemType === 'finished_good' ? 'products' : 'raw_materials';
+    const { data: itemRow, error: itemErr } = await supabase
+      .from(targetTable)
+      .select('id, name, stock, unit')
+      .eq('id', input.itemId)
+      .single();
+
+    if (itemErr || !itemRow) {
+      throw new Error('Item target penyesuaian stok tidak ditemukan.');
+    }
+
+    const systemStock = Number(itemRow.stock ?? 0);
+    const physicalStock = systemStock + input.delta;
+    if (physicalStock < 0) {
+      throw new Error('Stok fisik hasil penyesuaian tidak boleh bernilai negatif.');
+    }
+
+    const todayDate = toLocalIsoDate(new Date());
+    const adjCode = `ADJ-${todayDate.replace(/-/g, '')}-${String(Math.floor(Date.now() % 100000)).padStart(5, '0')}`;
+    const { data: header, error: hdrErr } = await supabase
+      .from('stock_adjustments')
+      .insert({
+        adjustment_code: adjCode,
+        adjustment_date: todayDate,
+        adjustment_type: 'opname',
+        notes: input.reason.trim(),
+        created_by: userRes.user.id,
+      })
+      .select('id')
+      .single();
+
+    if (hdrErr || !header) {
+      throw new Error(hdrErr?.message || 'Gagal membuat header penyesuaian stok.');
+    }
+
+    const { data: detail, error: detErr } = await supabase
+      .from('stock_adjustment_details')
+      .insert({
+        adjustment_id: header.id,
+        item_type: input.itemType,
+        item_id: input.itemId,
+        item_name: itemRow.name,
+        system_stock: systemStock,
+        physical_stock: physicalStock,
+        difference: input.delta,
+        unit: itemRow.unit || 'pcs',
+        reason: input.reason.trim(),
+      })
+      .select('id')
+      .single();
+
+    if (detErr || !detail) {
+      throw new Error(detErr?.message || 'Gagal menyimpan detail penyesuaian stok.');
+    }
+
+    return { movementId: String(detail.id) };
   },
 
   async getFinanceSummary(filter: ReportFilter): Promise<{
@@ -674,7 +740,7 @@ export const ownerAdapter = {
     const supabase = createClient();
     const { data, error } = await supabase
       .from('business_profiles')
-      .select('name, tagline, address, phone')
+      .select('name, tagline, address, phone, operational_hours, gofood_url, grabfood_url, shopeefood_url, shopee_url')
       .limit(1)
       .maybeSingle();
 
@@ -687,12 +753,12 @@ export const ownerAdapter = {
       slogan: data?.tagline || 'Yang Kamu Ingin, Kita Adain!',
       address: data?.address || '',
       phone: data?.phone || '',
-      hours: 'Senin–Minggu, 09.00–21.00 WIB',
+      hours: data?.operational_hours || 'Senin–Minggu, 09.00–21.00 WIB',
       channelLinks: [
-        { platform: 'ShopeeFood', label: 'ShopeeFood', url: null, isAvailable: false },
-        { platform: 'Shopee', label: 'Shopee', url: null, isAvailable: false },
-        { platform: 'GoFood', label: 'GoFood', url: null, isAvailable: false },
-        { platform: 'GrabFood', label: 'GrabFood', url: null, isAvailable: false },
+        { platform: 'ShopeeFood', label: 'ShopeeFood', url: data?.shopeefood_url || null, isAvailable: Boolean(data?.shopeefood_url) },
+        { platform: 'Shopee', label: 'Shopee', url: data?.shopee_url || null, isAvailable: Boolean(data?.shopee_url) },
+        { platform: 'GoFood', label: 'GoFood', url: data?.gofood_url || null, isAvailable: Boolean(data?.gofood_url) },
+        { platform: 'GrabFood', label: 'GrabFood', url: data?.grabfood_url || null, isAvailable: Boolean(data?.grabfood_url) },
       ],
     };
   },
@@ -724,12 +790,11 @@ export const ownerAdapter = {
     }
   },
 
-  // BACKEND REQUIRED: Granular permission columns + Admin user creation API
   async listStaffAccounts(): Promise<UserSession[]> {
     const supabase = createClient();
     const { data, error } = await supabase
       .from('profiles')
-      .select('id, full_name, email, role, is_active')
+      .select('id, full_name, email, role, is_active, can_receive_stock, can_record_production')
       .order('created_at');
 
     if (error) {
@@ -743,13 +808,12 @@ export const ownerAdapter = {
       role: row.role === 'owner' ? 'owner' : 'kasir',
       isActive: row.is_active !== false,
       permissions: {
-        stockReceive: row.role === 'owner',
-        productionRecord: row.role === 'owner',
+        stockReceive: row.role === 'owner' || Boolean(row.can_receive_stock),
+        productionRecord: row.role === 'owner' || Boolean(row.can_record_production),
       },
     }));
   },
 
-  // BACKEND REQUIRED: Owner-only server API (service_role) to provision auth users without disturbing Owner session
   async createCashierAccount(input: {
     fullName: string;
     email: string;
@@ -758,12 +822,24 @@ export const ownerAdapter = {
     if (!input.fullName.trim() || !input.email.trim() || input.password.length < 8) {
       throw new Error('Nama lengkap, email valid, dan kata sandi minimal 8 karakter wajib diisi.');
     }
-    throw new Error(
-      'BACKEND REQUIRED: Pembuatan akun kasir baru memerlukan endpoint server Owner-only menggunakan Supabase Admin API.'
-    );
+
+    const res = await fetch('/api/staff', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+
+    const payload = (await res.json().catch(() => null)) as
+      | (UserSession & { error?: { message?: string } })
+      | null;
+
+    if (!res.ok || !payload?.id) {
+      throw new Error(payload?.error?.message || 'Gagal membuat akun kasir.');
+    }
+
+    return payload;
   },
 
-  // BACKEND REQUIRED: Persisting granular stock_receive & production_record flags per kasir
   async updateCashierPermissions(
     userId: string,
     permissions: UserPermissions,
@@ -772,8 +848,21 @@ export const ownerAdapter = {
     if (!userId.trim() || typeof isActive !== 'boolean' || typeof permissions.stockReceive !== 'boolean') {
       throw new Error('Parameter akun dan izin kasir tidak valid.');
     }
-    throw new Error(
-      'BACKEND REQUIRED: Penyimpanan izin granular kasir (stock_receive, production_record) membutuhkan pembaruan skema profiles & endpoint otorisasi.'
-    );
+
+    const res = await fetch(`/api/staff/${encodeURIComponent(userId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ isActive, permissions }),
+    });
+
+    const payload = (await res.json().catch(() => null)) as
+      | (UserSession & { error?: { message?: string } })
+      | null;
+
+    if (!res.ok || !payload?.id) {
+      throw new Error(payload?.error?.message || 'Gagal memperbarui izin kasir.');
+    }
+
+    return payload;
   },
 };

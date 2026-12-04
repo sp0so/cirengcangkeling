@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { useIsolatedSandboxPreview } from '../../../lib/useIsolatedSandboxPreview';
-import { cashierAdapter } from '../../../lib/adapters/cashierAdapter';
+import { cashierService } from '@backend/services/cashierService';
 import { calculateShiftDifference } from '../../../lib/calculations';
 import type { ShiftDTO } from '../../../lib/contracts';
 import { formatCurrency, formatDateTime } from '../../../lib/formatters';
@@ -52,8 +52,8 @@ export default function CashierShiftPage() {
 
     try {
       const [active, hist] = await Promise.all([
-        cashierAdapter.getActiveShift(),
-        cashierAdapter.listShiftHistory({ ownOnly: !isOwner }),
+        cashierService.getActiveShift(),
+        cashierService.listShiftHistory({ ownOnly: !isOwner }),
       ]);
       setActiveShift(active);
       setHistory(hist.items);
@@ -79,7 +79,7 @@ export default function CashierShiftPage() {
     }
     setOpeningLoading(true);
     try {
-      await cashierAdapter.openShift(
+      await cashierService.openShift(
         Number(openingCash),
         openNotes,
         session?.role === 'owner' ? 'owner_kasir' : 'kasir'
@@ -103,7 +103,7 @@ export default function CashierShiftPage() {
     }
     setClosingLoading(true);
     try {
-      await cashierAdapter.closeShift(activeShift.id, Number(actualCash), closeNotes);
+      await cashierService.closeShift(activeShift.id, Number(actualCash), closeNotes);
       showToast('Shift berhasil ditutup dan direkonsiliasi.', 'success');
       setCloseModal(false);
       await loadShiftData();

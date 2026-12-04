@@ -2,8 +2,8 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { useIsolatedSandboxPreview } from '../../lib/useIsolatedSandboxPreview';
-import { ownerAdapter } from '../../lib/adapters/ownerAdapter';
-import { cashierAdapter } from '../../lib/adapters/cashierAdapter';
+import { ownerService } from '@backend/services/ownerService';
+import { cashierService } from '@backend/services/cashierService';
 import type {
   ExpenseDTO,
   FinanceSummaryDTO,
@@ -65,9 +65,9 @@ export default function OwnerReportsPage() {
 
     try {
       const [txRes, mvRes, finRes] = await Promise.all([
-        cashierAdapter.listTransactions({ filter }),
-        ownerAdapter.listStockMovements({ page: 1, pageSize: 50 }),
-        ownerAdapter.getFinanceSummary(filter),
+        cashierService.listTransactions({ filter }),
+        ownerService.listStockMovements({ page: 1, pageSize: 50 }),
+        ownerService.getFinanceSummary(filter),
       ]);
       setTransactions(txRes.items);
       setMovements(mvRes.items);

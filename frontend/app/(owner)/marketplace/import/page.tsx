@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { useIsolatedSandboxPreview } from '../../../lib/useIsolatedSandboxPreview';
-import { ownerAdapter } from '../../../lib/adapters/ownerAdapter';
+import { ownerService } from '@backend/services/ownerService';
 import type {
   ImportPreviewResult,
   ImportRowPreview,
@@ -50,7 +50,7 @@ export default function OwnerMarketplaceImportPage() {
     }
 
     try {
-      const data = await ownerAdapter.listMarketplaceBatches();
+      const data = await ownerService.listMarketplaceBatches();
       setBatches(data);
     } catch (err) {
       setBatchesError(
@@ -79,7 +79,7 @@ export default function OwnerMarketplaceImportPage() {
     setImportError(null);
     setPreviewLoading(true);
     try {
-      const result = await ownerAdapter.previewMarketplaceImport(selectedFiles, platform);
+      const result = await ownerService.previewMarketplaceImport(selectedFiles, platform);
       setPreview(result);
       showToast(`Pratinjau ${result.rows.length} baris berhasil dibuat.`, 'success');
     } catch (err) {
@@ -99,7 +99,7 @@ export default function OwnerMarketplaceImportPage() {
 
     setCommitLoading(true);
     try {
-      await ownerAdapter.commitMarketplaceImport(preview.previewId, `mkt-${Date.now()}`);
+      await ownerService.commitMarketplaceImport(preview.previewId, `mkt-${Date.now()}`);
       showToast('Batch impor berhasil disimpan ke database.', 'success');
       setPreview(null);
       setSelectedFiles([]);
