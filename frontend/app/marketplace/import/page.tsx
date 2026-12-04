@@ -7,7 +7,7 @@ import {
   marketplaceService,
   MarketplaceOrderRecord,
   MarketplaceParseError,
-} from '../../lib/services';
+} from '@backend/services';
 import {
   IconUpload,
   IconCheckCircle,
