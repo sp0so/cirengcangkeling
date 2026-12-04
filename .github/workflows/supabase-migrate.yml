@@ -26,4 +26,4 @@ jobs:
         run: supabase link --project-ref "$SUPABASE_PROJECT_ID" --workdir database
 
       - name: Push Migrations
-        run: supabase db push --workdir database
+        run: supabase db push --remote --workdir database
