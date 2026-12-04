@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useIsolatedSandboxPreview } from '../../lib/useIsolatedSandboxPreview';
-import { cashierAdapter } from '../../lib/adapters/cashierAdapter';
+import { cashierService } from '@backend/services/cashierService';
 import type { ShiftDTO, TransactionDTO } from '../../lib/contracts';
 import { formatCurrency, formatDateTime, formatNumber } from '../../lib/formatters';
 import { useSessionAndToast } from '../../lib/state/SessionContext';
@@ -54,8 +54,8 @@ export default function OwnerSalesPage() {
 
     try {
       const [txRes, shRes] = await Promise.all([
-        cashierAdapter.listTransactions(),
-        cashierAdapter.listShiftHistory(),
+        cashierService.listTransactions(),
+        cashierService.listShiftHistory(),
       ]);
       setTransactions(txRes.items);
       setShifts(shRes.items);
@@ -105,7 +105,7 @@ export default function OwnerSalesPage() {
 
     setForceLoading(true);
     try {
-      await cashierAdapter.closeShift(
+      await cashierService.closeShift(
         forceShift.id,
         Number(forceActualCash),
         undefined,

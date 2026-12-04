@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { cashierAdapter } from '../../../lib/adapters/cashierAdapter';
+import { cashierService } from '@backend/services/cashierService';
 import { calculateCartTotals, calculatePaymentChange } from '../../../lib/calculations';
 import type { ProductDTO, ShiftDTO, TransactionDTO } from '../../../lib/contracts';
 import { useIsolatedSandboxPreview } from '../../../lib/useIsolatedSandboxPreview';
@@ -72,8 +72,8 @@ export default function CashierPosPage() {
 
     try {
       const [prods, shift] = await Promise.all([
-        cashierAdapter.listPosProducts(),
-        cashierAdapter.getActiveShift(),
+        cashierService.listPosProducts(),
+        cashierService.getActiveShift(),
       ]);
       setProducts(prods);
       setActiveShift(shift);
@@ -208,7 +208,7 @@ export default function CashierPosPage() {
 
     setSubmitting(true);
     try {
-      const tx = await cashierAdapter.checkout({
+      const tx = await cashierService.checkout({
         sessionId: activeShift.id,
         items: cart.map((c) => ({ productId: c.product.id, quantity: c.quantity })),
         paymentMethod,

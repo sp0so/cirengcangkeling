@@ -2,7 +2,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { ToastViewport, type ToastMessage, type ToastTone } from '../../components/ui/Toast';
-import { authAdapter } from '../adapters/authAdapter';
+import { authService } from '@backend/services/authService';
 import type { UserSession } from '../contracts';
 
 interface FeedbackContextValue {
@@ -35,7 +35,7 @@ export function SessionAndToastProvider({ children }: { children: React.ReactNod
   const refreshSession = useCallback(async () => {
     setIsSessionLoading(true);
     try {
-      const current = await authAdapter.getCurrentSession();
+      const current = await authService.getCurrentSession();
       setSession(current);
       return current;
     } finally {
@@ -44,14 +44,14 @@ export function SessionAndToastProvider({ children }: { children: React.ReactNod
   }, []);
 
   const logout = useCallback(async () => {
-    await authAdapter.logout();
+    await authService.logout();
     setSession(null);
     showToast('Anda telah keluar dari sistem.', 'info');
   }, [showToast]);
 
   useEffect(() => {
     let active = true;
-    authAdapter
+    authService
       .getCurrentSession()
       .then((current) => {
         if (active) setSession(current);

@@ -3,7 +3,7 @@
 import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import Image from 'next/image';
 import { useSearchParams } from 'next/navigation';
-import { publicAdapter } from '../../lib/adapters/publicAdapter';
+import { publicService } from '@backend/services/publicService';
 import type { PublicBusinessProfile, PublicProduct } from '../../lib/contracts';
 import { Input } from '../../components/ui/Input';
 import { Tabs } from '../../components/ui/Tabs';
@@ -46,8 +46,8 @@ function MenuProdukContent() {
 
     try {
       const [catalogRes, profileRes] = await Promise.all([
-        publicAdapter.getPublicProducts(),
-        publicAdapter.getPublicBusinessProfile(),
+        publicService.getPublicProducts(),
+        publicService.getPublicBusinessProfile(),
       ]);
       setProducts(catalogRes);
       setProfile(profileRes);

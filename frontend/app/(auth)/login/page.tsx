@@ -6,7 +6,7 @@ import Image from 'next/image';
 import dynamic from 'next/dynamic';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { motion } from 'motion/react';
-import { authAdapter } from '../../lib/adapters/authAdapter';
+import { authService } from '@backend/services/authService';
 import { useSessionAndToast } from '../../lib/state/SessionContext';
 import type { AppRole } from '../../lib/contracts';
 import { getSandboxUrl } from '../../lib/devSandbox';
@@ -71,7 +71,7 @@ function LoginFormContent() {
 
     setSubmitting(true);
     try {
-      const verified = await authAdapter.loginWithRole(selectedRole, email, password);
+      const verified = await authService.loginWithRole(selectedRole, email, password);
       await refreshSession();
       showToast(
         `Berhasil masuk sebagai ${verified.role === 'owner' ? 'Owner' : 'Kasir'}.`,

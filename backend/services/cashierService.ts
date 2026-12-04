@@ -1,5 +1,5 @@
 import { createClient } from '@backend/supabase/client';
-import { formatSequentialCode } from '../calculations';
+import { formatSequentialCode } from '@/app/lib/calculations';
 import type {
   CheckoutInput,
   PaginatedResult,
@@ -7,7 +7,7 @@ import type {
   ReportFilter,
   ShiftDTO,
   TransactionDTO,
-} from '../contracts';
+} from '@/app/lib/contracts';
 
 function mapShiftRow(row: Record<string, unknown>, fallbackName = 'Kasir'): ShiftDTO {
   const profileObj = Array.isArray(row.profiles) ? row.profiles[0] : row.profiles;
@@ -93,7 +93,7 @@ function mapTransactionRow(row: Record<string, unknown>): TransactionDTO {
   };
 }
 
-export const cashierAdapter = {
+export const cashierService = {
   async listPosProducts(): Promise<ProductDTO[]> {
     const supabase = createClient();
     const { data, error } = await supabase

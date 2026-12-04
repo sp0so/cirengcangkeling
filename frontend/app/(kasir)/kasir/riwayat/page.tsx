@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useIsolatedSandboxPreview } from '../../../lib/useIsolatedSandboxPreview';
-import { cashierAdapter } from '../../../lib/adapters/cashierAdapter';
+import { cashierService } from '@backend/services/cashierService';
 import type { TransactionDTO } from '../../../lib/contracts';
 import { formatCurrency, formatDateTime } from '../../../lib/formatters';
 import { useSessionAndToast } from '../../../lib/state/SessionContext';
@@ -41,7 +41,7 @@ export default function CashierHistoryPage() {
     }
 
     try {
-      const res = await cashierAdapter.listTransactions({
+      const res = await cashierService.listTransactions({
         ownOnly: !isOwner,
       });
       setTransactions(res.items);

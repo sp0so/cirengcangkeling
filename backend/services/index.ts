@@ -4,3 +4,7 @@ export * from './inventoryService';
 export * from './productionService';
 export * from './marketplaceService';
 export * from './financeService';
+export * from './authService';
+export * from './cashierService';
+export * from './ownerService';
+export * from './publicService';

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const { createClient, order } = vi.hoisted(() => {
   const order = vi.fn();
   const eq = vi.fn(() => ({ order }));
-  const select = vi.fn(() => ({ eq }));
+  const select = vi.fn(() => ({ eq, order }));
   const from = vi.fn(() => ({ select }));
   const createClient = vi.fn(() => ({ from }));
 
@@ -12,7 +12,7 @@ const { createClient, order } = vi.hoisted(() => {
 
 vi.mock('@backend/supabase/client', () => ({ createClient }));
 
-import { publicAdapter } from '../adapters/publicAdapter';
+import { publicService } from '@backend/services/publicService';
 
 describe('public adapter local development data mode', () => {
   beforeEach(() => {
@@ -27,7 +27,7 @@ describe('public adapter local development data mode', () => {
   });
 
   it('returns the original six Figma products without creating a Supabase client', async () => {
-    const products = await publicAdapter.getPublicProducts();
+    const products = await publicService.getPublicProducts();
 
     expect(products.map(({ name, category, price, imageUrl, isFeatured }) => [
       name,
@@ -47,7 +47,7 @@ describe('public adapter local development data mode', () => {
   });
 
   it('returns the local business profile without creating a Supabase client', async () => {
-    const profile = await publicAdapter.getPublicBusinessProfile();
+    const profile = await publicService.getPublicBusinessProfile();
 
     expect(profile.name).toBe('Cireng Cangkeling');
     expect(profile.channels).toHaveLength(4);
@@ -58,7 +58,7 @@ describe('public adapter local development data mode', () => {
     vi.stubEnv('NEXT_PUBLIC_LOCAL_DATA_MODE', 'false');
     order.mockResolvedValue({ data: null, error: new Error('read denied') });
 
-    await expect(publicAdapter.getPublicProducts()).rejects.toThrow(
+    await expect(publicService.getPublicProducts()).rejects.toThrow(
       'Katalog produk publik belum dapat dimuat dari server.'
     );
     expect(createClient).toHaveBeenCalledOnce();
@@ -68,7 +68,7 @@ describe('public adapter local development data mode', () => {
     vi.stubEnv('NODE_ENV', 'production');
     order.mockResolvedValue({ data: null, error: new Error('read denied') });
 
-    await expect(publicAdapter.getPublicProducts()).rejects.toThrow(
+    await expect(publicService.getPublicProducts()).rejects.toThrow(
       'Katalog produk publik belum dapat dimuat dari server.'
     );
     expect(createClient).toHaveBeenCalledOnce();
