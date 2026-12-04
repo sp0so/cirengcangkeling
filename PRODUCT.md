@@ -1,4 +1,4 @@
-﻿# Product
+# Product
 
 <!-- impeccable:product-schema 1 -->
 
@@ -8,61 +8,55 @@ web
 
 ## Users
 
-- **Owner (Pemilik)**: Business owner managing raw material inventory, procurement from suppliers, recipes and production costing (COGM/HPP), pricing, overall financial tracking, and consolidated multi-channel sales reports. Also acts as an emergency cashier when no cashier shift is active.
-- **Cashier (Kasir)**: Front-of-house staff operating point-of-sale (POS), handling walk-in / offline transactions, starting and closing shifts, and conducting cash drawer reconciliation.
+- **Owner (`owner`)**: Pemilik usaha yang memantau stok kritis, pengadaan bahan baku, produksi, harga jual, laporan keuangan, konsolidasi impor marketplace, dan manajemen akun/izin kasir. Dapat mengoperasikan POS dalam mode owner bila kebijakan shift mengizinkan.
+- **Cashier (`kasir`)**: Staf kasir yang mengoperasikan POS (`K01`), melihat riwayat transaksi sendiri (`K02`), dan membuka/menutup shift kas (`K03`). Izin tambahan `stock_receive` dan `production_record` bersifat *default off* dan tidak mengekspos data biaya sensitif.
+- **Public Visitor**: Pengunjung anonim (bukan role database) yang melihat beranda (`P01`), katalog produk aktif (`P02`), dan kanal pemesanan eksternal (`P03`).
 
 ## Product Purpose
 
-Centralize and streamline the operational, production, POS, and financial tracking for Cireng Cangkeling, an F&B / Snack MSME. It eliminates fragmented spreadsheets and manual stock checks, prevents procurement delays, and automates consolidated multi-channel sales reporting.
+Satu sistem web UMKM untuk memantau stok, mencatat operasional harian (pengadaan, produksi, POS/shift), dan menyatukan laporan penjualan lintas kanal tanpa rekap Excel berulang maupun memaksa migrasi dari Sales Master.
 
 ## Positioning
 
-An integrated culinary MSME management system designed specifically for food production and hybrid sales (offline store + food delivery aggregators like GoFood, GrabFood, ShopeeFood, and Shopee marketplace) featuring recipe-driven stock deduction, automated COGM calculations, and low-friction file-based sales imports without costly API subscriptions.
+Sistem manajemen UMKM kuliner terintegrasi untuk Cireng Cangkeling (`Siap Makan` dan `Frozen`) dengan kalkulasi stok & produksi atomik, terminal POS cepat, serta impor laporan multi-file dari ShopeeFood, Shopee, GoFood, dan GrabFood tanpa integrasi API marketplace berbayar.
 
 ## Operating Context
 
-- **Environments**: Kitchen/production area, offline cashier counter, and Owner's back-office or mobile browser.
-- **Devices**: Desktop computers, tablets, and mobile smartphones (responsive web).
-- **Documents & Files**: Supplier receipts/invoices, physical cash drawer totals, and exported sales reports (Excel `.xlsx`, CSV, PDF) from GoFood, GrabFood, ShopeeFood, and Shopee.
-- **Rituals**: Opening/closing cashier shifts with cash count, daily/weekly production batches based on recipes, raw material stock alerts, and periodic financial consolidations.
+- **Environments**: Area kasir/toko, dapur produksi, back-office Owner, serta akses web publik.
+- **Devices**: Desktop (`1440px`), tablet (`768px`–`1024px`), dan mobile (`320px`+).
+- **Documents & Files**: Struk transaksi, catatan kas fisik, serta ekspor laporan `.xlsx`/`.xls`/`.csv` dari ShopeeFood, Shopee, GoFood, dan GrabFood (impor PDF/OCR berstatus `P2`).
+- **Rituals**: Buka/tutup shift kasir dengan rekonsiliasi selisih kas, batch produksi aktual (dengan atau tanpa resep), pemantauan stok minimum, serta impor & ekspor laporan periodik.
 
 ## Capabilities and Constraints
 
 - **Core Capabilities**:
-  - Raw material and finished goods inventory tracking with minimum stock alerts.
-  - Recipe management and batch production recording with automatic stock deduction and COGM (HPP) calculation.
-  - Supplier and purchase order tracking.
-  - POS cashier interface with dual-mode (Cashier shift session + Owner Cashier fallback mode).
-  - Shift management and cash reconciliation preventing overlapping cashier sessions.
-  - External sales report file import (Excel, CSV, PDF) and consolidated Master Sales Report.
-  - Granular role-based access control (Owner vs Cashier) and comprehensive audit logs.
+  - Katalog publik read-only dengan link pemesanan eksternal terverifikasi (tanpa checkout internal atau akun pelanggan).
+  - Manajemen produk, bahan baku, peringatan stok minimum/habis, pengadaan, koreksi stok beralasan, dan produksi hybrid atomik.
+  - Terminal Kasir POS (Tunai/QRIS/Transfer) dengan idempotensi checkout dan rekonsiliasi shift.
+  - Impor multi-file Excel/CSV dengan preview, deteksi duplikat/konflik, dan konsolidasi penjualan tanpa penghitungan ganda.
+  - Ringkasan keuangan, pencatatan pemasukan/pengeluaran, HPP opsional dengan label coverage, serta ekspor laporan XLSX dan PDF.
+  - Audit trail dan kontrol akses berbasis role serta izin granular di server.
 - **Technical Constraints**:
-  - Web-based application built with Next.js, React 19, TypeScript, Tailwind CSS v4, and Supabase.
-  - Responsive layout for desktop and smartphone usage.
-  - External platforms integrated via document parsing/importing rather than direct third-party REST APIs.
+  - Aplikasi web dibangun dengan Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4, dan Supabase.
+  - Pelaporan menggunakan zona waktu `Asia/Jakarta` dan nominal Rupiah presisi (`tabular-nums`).
+  - Integrasi marketplace dilakukan melalui unggah & parsing file tervalidasi, bukan API realtime.
 
 ## Brand Commitments
 
 - **Brand Name**: Cireng Cangkeling
-- **Tone & Voice**: Practical, clear, dependable, straightforward for operational workers, professional and insight-driven for the business owner.
-- **Identity Constraints**: Clean, high-legibility interface suitable for busy kitchen/retail counters and quick cashier inputs.
+- **Visual Direction**: Modern Brand-Centric Premium Soft Glass UI (`#A04D9B` brand purple, `#FAEA10` primary action yellow, `#FEFEFE` base white, Plus Jakarta Sans & Source Code Pro).
+- **Tone & Voice**: Bahasa Indonesia yang hangat dan menggugah selera pada halaman publik; ringkas, jelas, dan operasional pada modul Owner dan Kasir.
 
-## Evidence on Hand
+## Authoritative Documentation
 
-- `PRD-MainSistem.md`: Detailed product requirement document specifying background, problem statements, user stories, and acceptance criteria.
-- `SRS-MainSistem.md`: Comprehensive software requirements specification detailing data models, state machines, business logic, shift flows, and validation rules.
+- `docs/PRD.md`: Product Requirements Document v2.4 (`R01`–`R13`).
+- `docs/SRS.md`: Software Requirements Specification v2.4 (`F01`–`F15`, kontrak & test matrix `T01`–`T12`).
+- `docs/Design.md`: Spesifikasi UI/UX & Consolidated Design System `S02` v2.4.
 
 ## Product Principles
 
-1. **Operational Speed & Simplicity**: Fast cashier interactions and uncluttered flows to prevent counter bottlenecks during rush hours.
-2. **Accurate Stock & Cost Transparency**: Every production run updates ingredient stock according to verified recipes and calculates true production costs.
-3. **Consolidation Without Friction**: Allow seamless aggregation of multi-platform sales via simple file imports without complex API dependencies.
-4. **Data Integrity & Shift Accountability**: Strict session locking and audit trails ensure cash and inventory reconciliations are trustworthy.
-5. **Role-Tailored Density**: Clear, scanable interfaces on mobile for the Owner on the move, and efficient high-density touch/keyboard interactions for the Cashier.
-
-## Accessibility & Inclusion
-
-- High contrast and high-legibility typography for counter lighting and kitchen environments.
-- Large touch targets for mobile and tablet POS use.
-- Clear error states and feedback for invalid file imports or stock discrepancies.
-
+1. **Operational Speed & Simplicity**: Alur kasir dan operasi harian ringkas tanpa langkah tambahan yang menghambat transaksi.
+2. **Accurate Stock & Cost Transparency**: Semua perubahan stok, produksi, dan pembayaran menunggu konfirmasi server secara atomik tanpa klaim sukses palsu.
+3. **Consolidation Without Friction**: Impor multi-file yang aman dari duplikasi dan overlap antar sumber.
+4. **Data Integrity & Accountability**: Otorisasi dan validasi ditegakkan di server/RLS beserta audit log.
+5. **Accessible & Responsive Design**: Target WCAG 2.2 AA, keyboard navigation, `prefers-reduced-motion`, serta tampilan rapi di mobile hingga desktop.

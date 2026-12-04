@@ -110,7 +110,7 @@ export function calculateRecipeBatchCost(
  * Formats sequential invoice/batch numbers without truncating when sequence exceeds minDigits.
  */
 export function formatSequentialCode(
-  prefix: 'INV' | 'BATCH',
+  prefix: 'INV' | 'BATCH' | 'SHF' | 'EXP',
   dateYYYYMMDD: string,
   sequenceNumber: number,
   minDigits: number

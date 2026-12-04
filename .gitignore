@@ -74,6 +74,7 @@ node_modules/
 .next/
 */.next/
 /frontend/.next/
+/frontend/.next-sandbox/
 out/
 */out/
 build/
@@ -122,6 +123,7 @@ coverage/
 playwright-report/
 test-results/
 .vitest/
+/.playwright-mcp/
 
 # ------------------------------------------------------------------------------
 # 8. IDE & Text Editor Personal Settings

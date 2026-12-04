@@ -1,0 +1,703 @@
+'use client';
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Image from 'next/image';
+import { ownerAdapter } from '../../../lib/adapters/ownerAdapter';
+import type { ProductDTO, RawMaterialDTO } from '../../../lib/contracts';
+import { upsertSandboxProduct } from '../../../lib/devSandbox';
+import { useIsolatedSandboxPreview } from '../../../lib/useIsolatedSandboxPreview';
+import { formatCurrency, formatNumber } from '../../../lib/formatters';
+import { useSessionAndToast } from '../../../lib/state/SessionContext';
+import { Card } from '../../../components/ui/Card';
+import { Button, IconButton } from '../../../components/ui/Button';
+import { Input, Select } from '../../../components/ui/Input';
+import { Badge, StatusBadge } from '../../../components/ui/Badge';
+import { DataTable, type Column } from '../../../components/ui/Table';
+import { Dialog } from '../../../components/ui/Dialog';
+import { EmptyState, ErrorState } from '../../../components/feedback/StateView';
+import {
+  IconCheck,
+  IconEdit,
+  IconPlus,
+  IconSearch,
+  IconTrash,
+} from '../../../components/Icons';
+
+const IMAGE_PRESETS = [
+  { value: '/images/cireng-rujak-original.jpg', label: 'Cireng Rujak Original' },
+  { value: '/images/cireng-isi-keju-lumer.jpg', label: 'Cireng Isi Keju Lumer' },
+  { value: '/images/cireng-isi-ayam-suwir-pedas.jpg', label: 'Cireng Isi Ayam Suwir Pedas' },
+  { value: '/images/cireng-rujak-frozen.jpg', label: 'Cireng Rujak Frozen (15 pcs)' },
+  { value: '/images/cireng-paket-frozen.jpg', label: 'Cireng Ayam Suwir Frozen (10 pcs)' },
+  { value: '/images/cireng-keju-lumer-frozen.jpg', label: 'Cireng Keju Lumer Frozen (10 pcs)' },
+];
+
+export default function OwnerProductsPage() {
+  const isDevPreview = useIsolatedSandboxPreview();
+  const { showToast } = useSessionAndToast();
+
+  const [products, setProducts] = useState<ProductDTO[]>([]);
+  const [categories, setCategories] = useState<Array<{ id: string; name: string }>>([]);
+  const [materials, setMaterials] = useState<RawMaterialDTO[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('all');
+
+  // Add / Edit Product Modal
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editing, setEditing] = useState<ProductDTO | null>(null);
+  const [sku, setSku] = useState('');
+  const [name, setName] = useState('');
+  const [categoryId, setCategoryId] = useState('');
+  const [sellingPrice, setSellingPrice] = useState('15000');
+  const [unit, setUnit] = useState('porsi');
+  const [stock, setStock] = useState('0');
+  const [minStock, setMinStock] = useState('10');
+  const [imageUrl, setImageUrl] = useState('/images/cireng-rujak-original.jpg');
+  const [isActive, setIsActive] = useState(true);
+  const [showRecipeSection, setShowRecipeSection] = useState(false);
+  const [recipeRows, setRecipeRows] = useState<Array<{ rawMaterialId: string; quantity: string }>>(
+    []
+  );
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const imageObjectUrls = useRef<string[]>([]);
+
+  useEffect(
+    () => () => {
+      imageObjectUrls.current.forEach((url) => URL.revokeObjectURL(url));
+    },
+    []
+  );
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+
+    if (process.env.NODE_ENV === 'development' && isDevPreview) {
+      const mod = await import('../../../lib/fixtures/devFixtures');
+      setProducts(mod.getDevProductsFixture());
+      setCategories([
+        { id: 'cat-siap-makan', name: 'Siap Makan' },
+        { id: 'cat-frozen', name: 'Frozen' },
+      ]);
+      setMaterials(mod.getDevRawMaterialsFixture());
+      setLoading(false);
+      return;
+    }
+
+    try {
+      const [prods, cats, mats] = await Promise.all([
+        ownerAdapter.listProducts(),
+        ownerAdapter.listCategories(),
+        ownerAdapter.listRawMaterials(),
+      ]);
+      setProducts(prods);
+      setCategories(cats);
+      setMaterials(mats);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal memuat daftar produk.');
+    } finally {
+      setLoading(false);
+    }
+  }, [isDevPreview]);
+
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      void loadData();
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, [loadData]);
+
+  const filteredProducts = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return products.filter((p) => {
+      const matchesSearch =
+        !q || p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q);
+      const matchesCat =
+        categoryFilter === 'all' ||
+        p.categoryName.toLowerCase() === categoryFilter.toLowerCase();
+      const matchesStatus =
+        statusFilter === 'all' ||
+        (statusFilter === 'active' ? p.isActive : !p.isActive);
+      return matchesSearch && matchesCat && matchesStatus;
+    });
+  }, [products, search, categoryFilter, statusFilter]);
+
+  const openCreateModal = () => {
+    setEditing(null);
+    setSku('');
+    setName('');
+    setCategoryId(categories[0]?.id || '');
+    setSellingPrice('15000');
+    setUnit('porsi');
+    setStock('0');
+    setMinStock('10');
+    setImageUrl('/images/cireng-rujak-original.jpg');
+    setIsActive(true);
+    setShowRecipeSection(false);
+    setRecipeRows([]);
+    setFormError(null);
+    setModalOpen(true);
+  };
+
+  const openEditModal = (product: ProductDTO) => {
+    setEditing(product);
+    setSku(product.sku);
+    setName(product.name);
+    setCategoryId(product.categoryId);
+    setSellingPrice(String(product.sellingPrice));
+    setUnit(product.unit);
+    setStock(String(product.stock));
+    setMinStock(String(product.minStock));
+    setImageUrl(product.imageUrl);
+    setIsActive(product.isActive);
+    setShowRecipeSection(false);
+    setRecipeRows([]);
+    setFormError(null);
+    setModalOpen(true);
+  };
+
+  const handleSaveProduct = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+
+    if (showRecipeSection && recipeRows.length > 0) {
+      setFormError(
+        'BACKEND REQUIRED: Penyimpanan/pembaruan resep standar dalam modal produk belum terhubung ke endpoint resep. Simpan produk tanpa resep atau lengkapi endpoint resep.'
+      );
+      return;
+    }
+
+    if (isDevPreview) {
+      const selectedCategory = categories.find((category) => category.id === categoryId);
+      const normalizedSku = sku.trim().toUpperCase();
+      const numericPrice = Number(sellingPrice);
+      const numericStock = Number(stock);
+      const numericMinStock = Number(minStock);
+
+      if (!name.trim() || !normalizedSku || !selectedCategory) {
+        setFormError('Lengkapi nama, SKU, dan kategori produk.');
+        return;
+      }
+      if (
+        !Number.isFinite(numericPrice) ||
+        numericPrice < 0 ||
+        !Number.isFinite(numericStock) ||
+        numericStock < 0 ||
+        !Number.isFinite(numericMinStock) ||
+        numericMinStock < 0
+      ) {
+        setFormError('Harga dan jumlah stok harus berupa angka 0 atau lebih.');
+        return;
+      }
+      if (
+        products.some(
+          (product) =>
+            product.sku.toUpperCase() === normalizedSku && product.id !== editing?.id
+        )
+      ) {
+        setFormError('Kode SKU sudah digunakan oleh produk lain.');
+        return;
+      }
+
+      const sandboxProduct: ProductDTO = {
+        id: editing?.id ?? `sandbox-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        sku: normalizedSku,
+        name: name.trim(),
+        categoryId,
+        categoryName: selectedCategory.name,
+        sellingPrice: numericPrice,
+        unit: unit.trim(),
+        stock: numericStock,
+        minStock: numericMinStock,
+        imageUrl,
+        isActive,
+        hasRecipe: editing?.hasRecipe ?? false,
+      };
+
+      setProducts((current) => upsertSandboxProduct(current, sandboxProduct));
+      setModalOpen(false);
+      showToast('Perubahan simulasi tersimpan di halaman ini saja; belum tersimpan ke database.', 'info');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      await ownerAdapter.saveProduct({
+        id: editing?.id,
+        sku,
+        name,
+        categoryId,
+        sellingPrice: Number(sellingPrice),
+        unit,
+        minStock: Number(minStock),
+        imageUrl,
+        isActive,
+      });
+      showToast(
+        editing ? 'Produk berhasil diperbarui.' : 'Produk baru berhasil ditambahkan.',
+        'success'
+      );
+      setModalOpen(false);
+      await loadData();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Gagal menyimpan produk.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleToggleActive = async (product: ProductDTO) => {
+    if (isDevPreview) {
+      setProducts((current) =>
+        current.map((item) =>
+          item.id === product.id ? { ...item, isActive: !item.isActive } : item
+        )
+      );
+      showToast('Status produk diubah hanya untuk simulasi lokal.', 'info');
+      return;
+    }
+    try {
+      await ownerAdapter.archiveProduct(product.id, !product.isActive);
+      showToast(
+        product.isActive ? `${product.name} diarsipkan.` : `${product.name} diaktifkan kembali.`,
+        'success'
+      );
+      await loadData();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal mengubah status produk.', 'error');
+    }
+  };
+
+  // NOTE: Per Design.md & o02_produk.png, table omits a dedicated Recipe column; recipes remain optional inside product modal.
+  const columns: Column<ProductDTO>[] = [
+    {
+      key: 'name',
+      header: 'Produk',
+      render: (row) => (
+        <div className="flex items-center gap-3 min-w-[210px]">
+          <div className="relative w-11 h-11 rounded-[12px] overflow-hidden bg-[#F6ECF5] border border-[#EAD7E8] shrink-0">
+            <Image
+              src={row.imageUrl || '/images/cireng-rujak-original.jpg'}
+              alt={row.name}
+              fill
+              sizes="44px"
+              className="object-cover"
+            />
+          </div>
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-[#231821] truncate">{row.name}</p>
+            <p className="text-xs font-mono text-[#6B5A68]">{row.sku}</p>
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: 'category',
+      header: 'Kategori',
+      render: (row) => (
+        <Badge tone={row.categoryName.toLowerCase().includes('frozen') ? 'secondary' : 'neutral'}>
+          {row.categoryName}
+        </Badge>
+      ),
+    },
+    {
+      key: 'price',
+      header: 'Harga Jual',
+      align: 'right',
+      render: (row) => (
+        <span className="font-semibold text-[#231821] tabular-nums">
+          {formatCurrency(row.sellingPrice)}
+        </span>
+      ),
+    },
+    {
+      key: 'stock',
+      header: 'Stok',
+      render: (row) => (
+        <div>
+          <p className="text-sm font-semibold text-[#231821] tabular-nums">
+            {formatNumber(row.stock)} {row.unit}
+          </p>
+          <p className="text-[11px] text-[#6B5A68] tabular-nums">
+            Min. {formatNumber(row.minStock)} {row.unit}
+          </p>
+        </div>
+      ),
+    },
+    {
+      key: 'status',
+      header: 'Status',
+      render: (row) => (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Badge tone={row.isActive ? 'success' : 'neutral'}>
+            {row.isActive ? 'Aktif' : 'Arsip'}
+          </Badge>
+          <StatusBadge
+            status={row.stock <= 0 ? 'out' : row.stock <= row.minStock ? 'low' : 'available'}
+          />
+        </div>
+      ),
+    },
+    {
+      key: 'actions',
+      header: 'Aksi',
+      align: 'right',
+      render: (row) => (
+        <div className="inline-flex items-center justify-end gap-1.5">
+          <IconButton
+            variant="outline"
+            size="sm"
+            label={`Edit ${row.name}`}
+            title={`Edit ${row.name}`}
+            onClick={() => openEditModal(row)}
+          >
+            <IconEdit size={15} />
+          </IconButton>
+          <IconButton
+            variant="outline"
+            size="sm"
+            label={row.isActive ? `Arsipkan ${row.name}` : `Aktifkan ${row.name}`}
+            title={row.isActive ? 'Arsipkan produk' : 'Aktifkan kembali produk'}
+            onClick={() => handleToggleActive(row)}
+          >
+            {row.isActive ? <IconTrash size={15} /> : <IconCheck size={15} />}
+          </IconButton>
+        </div>
+      ),
+    },
+  ];
+
+  return (
+    <div className="flex flex-col gap-6">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h1 className="text-2xl sm:text-[28px] font-bold tracking-tight text-[#231821]">
+            Manajemen Produk
+          </h1>
+          <p className="text-sm text-[#6B5A68] mt-1">
+            Kelola katalog varian siap makan & frozen, harga jual, dan batas stok minimum.
+          </p>
+        </div>
+        <Button
+          variant="primary"
+          size="md"
+          onClick={openCreateModal}
+          leftIcon={<IconPlus size={18} aria-hidden="true" />}
+        >
+          Tambah Produk
+        </Button>
+      </div>
+
+      {/* Filter Bar */}
+      <Card variant="elevated" padding="sm">
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+          <div className="md:col-span-6">
+            <Input
+              aria-label="Cari produk berdasarkan nama atau kode SKU"
+              placeholder="Cari nama produk atau SKU..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              leftIcon={<IconSearch size={17} />}
+            />
+          </div>
+          <div className="md:col-span-3">
+            <Select
+              aria-label="Filter kategori produk"
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+              options={[
+                { value: 'all', label: 'Semua Kategori' },
+                { value: 'Siap Makan', label: 'Siap Makan' },
+                { value: 'Frozen', label: 'Frozen' },
+              ]}
+            />
+          </div>
+          <div className="md:col-span-3">
+            <Select
+              aria-label="Filter status produk"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              options={[
+                { value: 'all', label: 'Semua Status' },
+                { value: 'active', label: 'Aktif' },
+                { value: 'archived', label: 'Arsip' },
+              ]}
+            />
+          </div>
+        </div>
+      </Card>
+
+      {error && !loading ? (
+        <ErrorState
+          title="Gagal Memuat Produk"
+          description={error}
+          onRetry={loadData}
+        />
+      ) : (
+        <DataTable
+          caption="Daftar produk Cireng Cangkeling"
+          columns={columns}
+          data={filteredProducts}
+          rowKey={(row) => row.id}
+          loading={loading}
+          emptyTitle="Produk Tidak Ditemukan"
+          emptyDescription={
+            search || categoryFilter !== 'all' || statusFilter !== 'all'
+              ? 'Tidak ada produk yang cocok dengan filter pencarian Anda.'
+              : 'Belum ada produk terdaftar. Tambahkan produk pertama untuk mulai berjualan.'
+          }
+        />
+      )}
+
+      {/* Create / Edit Modal */}
+      <Dialog
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title={editing ? `Edit Produk: ${editing.name}` : 'Tambah Produk Baru'}
+        description="Atur informasi katalog dan harga jual. Resep bahan baku bersifat opsional."
+        size="lg"
+      >
+        <form onSubmit={handleSaveProduct} className="flex flex-col gap-4">
+          {formError && (
+            <div
+              role="alert"
+              className="rounded-[14px] bg-[#FCE8E6] border border-[#BA1A1A]/30 px-4 py-3 text-xs font-medium text-[#93000A]"
+            >
+              {formError}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Input
+              label="Nama Produk"
+              required
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Contoh: Cireng Isi Keju Lumer"
+            />
+            <Input
+              label="Kode / SKU"
+              required
+              value={sku}
+              onChange={(e) => setSku(e.target.value.toUpperCase())}
+              placeholder="Contoh: CRG-004"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <Select
+              label="Kategori"
+              value={categoryId}
+              onChange={(e) => setCategoryId(e.target.value)}
+              options={
+                categories.length > 0
+                  ? categories.map((c) => ({ value: c.id, label: c.name }))
+                  : [
+                      { value: 'cat-siap-makan', label: 'Siap Makan' },
+                      { value: 'cat-frozen', label: 'Frozen' },
+                    ]
+              }
+            />
+            <Input
+              label="Harga Jual (Rp)"
+              type="number"
+              min={0}
+              required
+              value={sellingPrice}
+              onChange={(e) => setSellingPrice(e.target.value)}
+            />
+            <Input
+              label="Satuan"
+              required
+              value={unit}
+              onChange={(e) => setUnit(e.target.value)}
+              placeholder="porsi / pack"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Input
+              label="Batas Stok Minimum"
+              type="number"
+              min={0}
+              required
+              value={minStock}
+              onChange={(e) => setMinStock(e.target.value)}
+            />
+            {isDevPreview && (
+              <Input
+                label="Stok (simulasi lokal)"
+                type="number"
+                min={0}
+                required
+                value={stock}
+                onChange={(e) => setStock(e.target.value)}
+              />
+            )}
+            <Select
+              label="Gambar Produk (Aset Lokal)"
+              value={imageUrl}
+              onChange={(e) => setImageUrl(e.target.value)}
+              options={IMAGE_PRESETS}
+            />
+          </div>
+
+          {isDevPreview && (
+            <div className="flex flex-col gap-3 rounded-[16px] border border-dashed border-[#DFC8DD] p-4">
+              <label className="flex flex-col gap-1.5 text-sm font-semibold text-[#231821]">
+                Unggah foto untuk pratinjau lokal
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={(event) => {
+                    const file = event.currentTarget.files?.[0];
+                    if (!file) return;
+                    if (!file.type.startsWith('image/')) {
+                      setFormError('Pilih file gambar untuk pratinjau.');
+                      event.currentTarget.value = '';
+                      return;
+                    }
+                    const previewUrl = URL.createObjectURL(file);
+                    imageObjectUrls.current.push(previewUrl);
+                    setImageUrl(previewUrl);
+                    setFormError(null);
+                  }}
+                  className="cc-focus-ring min-h-11 rounded-[12px] border border-[#DFC8DD] bg-white px-3 py-2 text-sm"
+                />
+              </label>
+              <div className="relative h-36 w-48 overflow-hidden rounded-[12px] bg-[#F6ECF5]">
+                <Image
+                  src={imageUrl}
+                  alt={`Pratinjau foto ${name || 'produk'}`}
+                  fill
+                  sizes="192px"
+                  unoptimized
+                  className="object-cover"
+                />
+              </div>
+              <p className="text-xs text-[#6B5A68]">
+                Foto unggahan hanya dipakai sebagai pratinjau di tab ini; tidak dikirim ke storage.
+              </p>
+            </div>
+          )}
+
+          <label className="inline-flex items-center gap-2.5 text-sm font-medium text-[#231821] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={isActive}
+              onChange={(e) => setIsActive(e.target.checked)}
+              className="w-4 h-4 accent-[#572154]"
+            />
+            Produk aktif dan tampil pada POS & katalog
+          </label>
+
+          {/* Optional Collapsible Recipe Editor */}
+          <div className="rounded-[18px] bg-[#FAF5FA] border border-[#EAD7E8] p-4 flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <p className="text-sm font-semibold text-[#231821]">
+                  Resep Standar (Opsional)
+                </p>
+                <p className="text-xs text-[#6B5A68]">
+                  Isi jika produk diproduksi dengan komposisi bahan baku baku tetap.
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setShowRecipeSection((prev) => !prev)}
+              >
+                {showRecipeSection ? 'Sembunyikan' : 'Atur Resep'}
+              </Button>
+            </div>
+
+            {showRecipeSection && (
+              <div className="flex flex-col gap-2.5 pt-2 border-t border-[#EAD7E8]">
+                {recipeRows.length === 0 && (
+                  <EmptyState
+                    title="Belum Ada Baris Resep"
+                    description="Klik Tambah Bahan untuk menyusun estimasi komposisi bahan baku."
+                  />
+                )}
+                {recipeRows.map((row, idx) => (
+                  <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+                    <div className="sm:col-span-7">
+                      <Select
+                        label="Bahan Baku"
+                        value={row.rawMaterialId}
+                        onChange={(e) => {
+                          const next = [...recipeRows];
+                          next[idx] = { ...next[idx], rawMaterialId: e.target.value };
+                          setRecipeRows(next);
+                        }}
+                        options={materials.map((m) => ({
+                          value: m.id,
+                          label: `${m.name} (${m.unit})`,
+                        }))}
+                      />
+                    </div>
+                    <div className="sm:col-span-3">
+                      <Input
+                        label="Takaran"
+                        type="number"
+                        step="0.01"
+                        min={0.01}
+                        value={row.quantity}
+                        onChange={(e) => {
+                          const next = [...recipeRows];
+                          next[idx] = { ...next[idx], quantity: e.target.value };
+                          setRecipeRows(next);
+                        }}
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="md"
+                        className="w-full"
+                        onClick={() => setRecipeRows(recipeRows.filter((_, i) => i !== idx))}
+                      >
+                        Hapus
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() =>
+                    setRecipeRows([
+                      ...recipeRows,
+                      { rawMaterialId: materials[0]?.id || '', quantity: '1' },
+                    ])
+                  }
+                  disabled={materials.length === 0}
+                  leftIcon={<IconPlus size={14} />}
+                >
+                  Tambah Bahan Resep
+                </Button>
+              </div>
+            )}
+          </div>
+
+          <div className="flex justify-end gap-2.5 pt-2 border-t border-[#EAD7E8]">
+            <Button type="button" variant="outline" onClick={() => setModalOpen(false)}>
+              Batal
+            </Button>
+            <Button type="submit" variant="primary" loading={saving} loadingText="Menyimpan...">
+              {editing ? 'Simpan Perubahan' : 'Simpan Produk'}
+            </Button>
+          </div>
+        </form>
+      </Dialog>
+    </div>
+  );
+}

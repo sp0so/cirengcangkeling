@@ -9,6 +9,7 @@ node_modules/
 
 # Next.js & Build Outputs
 .next/
+.next-sandbox/
 out/
 build/
 dist/
