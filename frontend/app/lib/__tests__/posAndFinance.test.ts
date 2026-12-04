@@ -7,7 +7,7 @@ import {
   calculateRecipeBatchCost,
   formatSequentialCode,
 } from '../calculations';
-import { marketplaceService } from '../services/marketplaceService';
+import { marketplaceService } from '@backend/services/marketplaceService';
 
 describe('POS Checkout Calculations', () => {
   it('computes cart subtotal and total accurately in integer rupiah', () => {
