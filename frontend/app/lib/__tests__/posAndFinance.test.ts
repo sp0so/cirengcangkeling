@@ -8,6 +8,7 @@ import {
   formatSequentialCode,
 } from '../calculations';
 import { parseReportCSV } from '../csvParser';
+import { marketplaceService } from '@backend/services/marketplaceService';
 
 describe('POS Checkout Calculations', () => {
   it('computes cart subtotal and total accurately in integer rupiah', () => {
@@ -129,5 +130,36 @@ describe('Marketplace CSV Report Parser', () => {
     );
     expect(invalidRes.records).toHaveLength(0);
     expect(invalidRes.errors).toHaveLength(3);
+  });
+});
+
+describe('Backend Marketplace CSV Report Parser', () => {
+  it('parses valid comma-delimited and semicolon-delimited CSV reports', () => {
+    const csv = [
+      'Order ID;Tanggal;Total;Diskon;Komisi;Produk;Qty;Pelanggan',
+      'SF-001;2026-11-25;Rp 36.000;2.000;4.000;Cireng Original;2;Budi',
+      'SF-002;2026-11-25;25000;0;5000;Cireng Keju;1;Siti',
+    ].join('\n');
+
+    const result = marketplaceService.parseReportCSV(csv, 'shopeefood');
+    expect(result.errors).toHaveLength(0);
+    expect(result.records).toHaveLength(2);
+    expect(result.records[0].platformOrderId).toBe('SF-001');
+    expect(result.records[0].grossAmount).toBe(36000);
+    expect(result.records[0].netAmount).toBe(30000);
+    expect(result.records[1].netAmount).toBe(20000);
+  });
+
+  it('rejects empty files and malformed rows with clear error reasons', () => {
+    const emptyResult = marketplaceService.parseReportCSV('', 'gofood');
+    expect(emptyResult.records).toHaveLength(0);
+    expect(emptyResult.errors.length).toBeGreaterThan(0);
+
+    const invalidResult = marketplaceService.parseReportCSV(
+      'Order ID,Tanggal,Total\n,2026-11-25,15000\nGF-1,bukan-tanggal,15000\nGF-2,2026-11-25,abc',
+      'gofood'
+    );
+    expect(invalidResult.records).toHaveLength(0);
+    expect(invalidResult.errors).toHaveLength(3);
   });
 });

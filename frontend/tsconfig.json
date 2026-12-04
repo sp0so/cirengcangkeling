@@ -25,6 +25,9 @@
     "paths": {
       "@/*": [
         "./*"
+      ],
+      "@backend/*": [
+        "../backend/*"
       ]
     }
   },
@@ -35,6 +38,7 @@
     "**/*.mts",
     "**/*.ts",
     "**/*.tsx",
+    "../backend/**/*.ts",
     "../.next/types/**/*.ts",
     "../.next/dev/types/**/*.ts",
     ".next-sandbox/types/**/*.ts",

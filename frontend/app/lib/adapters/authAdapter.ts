@@ -1,4 +1,4 @@
-import { createClient } from '../supabase/client';
+import { createClient } from '@backend/supabase/client';
 import type { ApiError, AppRole, UserSession } from '../contracts';
 
 function makeAuthError(code: ApiError['code'], message: string): ApiError & Error {

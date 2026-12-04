@@ -10,7 +10,7 @@ const { createClient, order } = vi.hoisted(() => {
   return { createClient, order };
 });
 
-vi.mock('../supabase/client', () => ({ createClient }));
+vi.mock('@backend/supabase/client', () => ({ createClient }));
 
 import { publicAdapter } from '../adapters/publicAdapter';
 

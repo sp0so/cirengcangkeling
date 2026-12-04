@@ -1,4 +1,4 @@
-import { createClient } from '../supabase/client';
+import { createClient } from '@backend/supabase/client';
 import { formatSequentialCode } from '../calculations';
 import type {
   CheckoutInput,

@@ -1,4 +1,4 @@
-import { createClient } from '../supabase/client';
+import { createClient } from '@backend/supabase/client';
 import {
   INITIAL_FIGMA_BUSINESS_PROFILE,
   INITIAL_ORDER_CHANNELS,
