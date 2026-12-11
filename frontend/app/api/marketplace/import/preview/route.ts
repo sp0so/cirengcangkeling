@@ -4,22 +4,39 @@ import * as XLSX from "xlsx";
 import { requireAuth } from "@backend/core/auth";
 import { AppError, errorResponse } from "@backend/core/errors";
 import {
-  parseReportCSV,
+  detectDelimiter,
+  detectMarketplacePlatform,
+  extractDocumentReportDate,
   parseTabularMarketplaceRows,
+  splitCsvLine,
+  validateFileSignature,
   type MarketplaceColumnMapping,
   type MarketplaceOrderRecord,
+  type MarketplaceParseResult,
   type SupportedMarketplacePlatform,
 } from "@backend/core/marketplaceParser";
-import type { ImportRowPreview, OrderPlatform } from "@/app/lib/contracts";
+import { parseReportPDF } from "@backend/core/pdfReportParser";
+import type {
+  ImportFileDetection,
+  ImportRowPreview,
+  OrderPlatform,
+} from "@/app/lib/contracts";
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
-const ALLOWED_EXTENSIONS = new Set(["csv", "xls", "xlsx"]);
+const ALLOWED_EXTENSIONS = new Set<"pdf" | "csv" | "xls" | "xlsx">(["pdf", "csv", "xls", "xlsx"]);
 
-const PLATFORM_DB_MAP: Record<OrderPlatform, SupportedMarketplacePlatform> = {
+const PLATFORM_TO_DB: Record<OrderPlatform, SupportedMarketplacePlatform> = {
   ShopeeFood: "shopeefood",
   Shopee: "shopee",
   GoFood: "gofood",
   GrabFood: "grabfood",
+};
+
+const DB_TO_PLATFORM: Record<SupportedMarketplacePlatform, OrderPlatform> = {
+  shopeefood: "ShopeeFood",
+  shopee: "Shopee",
+  gofood: "GoFood",
+  grabfood: "GrabFood",
 };
 
 function normalizeCellValue(val: unknown): string {
@@ -30,15 +47,195 @@ function normalizeCellValue(val: unknown): string {
   return String(val).trim();
 }
 
+function parseJsonMap<T>(rawValue: FormDataEntryValue | null, label: string): Record<string, T> {
+  if (typeof rawValue !== "string" || !rawValue.trim()) {
+    return {};
+  }
+  try {
+    const parsed = JSON.parse(rawValue);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, T>;
+    }
+  } catch {
+    throw new AppError("VALIDATION", `Format ${label} tidak valid.`);
+  }
+  throw new AppError("VALIDATION", `Format ${label} harus berupa objek JSON.`);
+}
+
+async function parseSingleUploadedFile(
+  fileName: string,
+  ext: "pdf" | "csv" | "xls" | "xlsx",
+  uint8: Uint8Array,
+  platformOverride?: SupportedMarketplacePlatform,
+  customMapping?: MarketplaceColumnMapping
+): Promise<{
+  parseResult: MarketplaceParseResult;
+  detectedDbPlatform: SupportedMarketplacePlatform | null;
+  confidence: "high" | "medium" | "low";
+  reasons: string[];
+}> {
+  if (ext === "pdf") {
+    const pdfResult = await parseReportPDF(uint8, {
+      fileName,
+      platformOverride,
+      customMapping,
+    });
+    const detected = pdfResult.detectedPlatform;
+    const effective = platformOverride ?? detected?.platform ?? null;
+    return {
+      parseResult: pdfResult,
+      detectedDbPlatform: effective,
+      confidence: platformOverride ? "high" : detected?.confidence ?? "low",
+      reasons: detected?.reasons ?? [],
+    };
+  }
+
+  let rows: string[][] = [];
+  let textSample = "";
+
+  if (ext === "csv") {
+    const cleanText = new TextDecoder("utf-8").decode(uint8).replace(/^\uFEFF/, "");
+    const lines = cleanText.split(/\r?\n/).filter((line) => line.trim().length > 0);
+    if (lines.length === 0) {
+      return {
+        parseResult: {
+          records: [],
+          errors: [{ rowNumber: 1, rawLine: "", reason: "File CSV kosong dan tidak memiliki baris data." }],
+          detectedHeaders: [],
+          headerRowNumber: 1,
+          mapping: {},
+        },
+        detectedDbPlatform: platformOverride ?? null,
+        confidence: "low",
+        reasons: [],
+      };
+    }
+    const delimiter = detectDelimiter(lines);
+    rows = lines.map((line) => splitCsvLine(line, delimiter));
+    textSample = lines.slice(0, 20).join("\n");
+  } else {
+    let workbook: XLSX.WorkBook;
+    try {
+      workbook = XLSX.read(uint8, {
+        type: "array",
+        cellDates: false,
+        cellNF: false,
+        cellText: false,
+      });
+    } catch {
+      return {
+        parseResult: {
+          records: [],
+          errors: [{ rowNumber: 1, rawLine: "", reason: `File Excel "${fileName}" rusak atau tidak dapat dibaca.` }],
+          detectedHeaders: [],
+          headerRowNumber: 1,
+          mapping: {},
+        },
+        detectedDbPlatform: platformOverride ?? null,
+        confidence: "low",
+        reasons: [],
+      };
+    }
+
+    const firstSheetName = workbook.SheetNames[0];
+    if (!firstSheetName) {
+      return {
+        parseResult: {
+          records: [],
+          errors: [{ rowNumber: 1, rawLine: "", reason: `Workbook "${fileName}" tidak memiliki sheet data.` }],
+          detectedHeaders: [],
+          headerRowNumber: 1,
+          mapping: {},
+        },
+        detectedDbPlatform: platformOverride ?? null,
+        confidence: "low",
+        reasons: [],
+      };
+    }
+    const sheet = workbook.Sheets[firstSheetName];
+    const rawGrid = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+      header: 1,
+      raw: true,
+      defval: "",
+    });
+    rows = rawGrid.map((row) => (Array.isArray(row) ? row.map(normalizeCellValue) : []));
+    textSample = rows
+      .slice(0, 20)
+      .map((r) => r.join(" "))
+      .join("\n");
+  }
+
+  const detected = detectMarketplacePlatform({
+    textSample,
+    rows,
+    fileName,
+  });
+
+  const effective = platformOverride ?? detected.platform;
+  if (!effective) {
+    // Still probe headers & mapping structure without guessing platform permanently
+    const probe = parseTabularMarketplaceRows(rows, "shopee", customMapping, {
+      fallbackReportDate: extractDocumentReportDate(textSample, fileName),
+      detectedPlatform: detected,
+    });
+    return {
+      parseResult: {
+        records: [],
+        errors: [
+          {
+            rowNumber: probe.headerRowNumber || 1,
+            rawLine: probe.detectedHeaders.join(", "),
+            reason:
+              "Platform marketplace tidak terdeteksi otomatis dengan pasti dari isi file. Pilih konfirmasi platform secara manual.",
+          },
+        ],
+        detectedHeaders: probe.detectedHeaders,
+        headerRowNumber: probe.headerRowNumber,
+        mapping: probe.mapping,
+        detectedPlatform: detected,
+      },
+      detectedDbPlatform: null,
+      confidence: detected.confidence,
+      reasons: detected.reasons,
+    };
+  }
+
+  const fallbackReportDate = extractDocumentReportDate(textSample, fileName);
+  const parsed = parseTabularMarketplaceRows(rows, effective, customMapping, {
+    fallbackReportDate,
+    detectedPlatform: detected,
+  });
+
+  return {
+    parseResult: parsed,
+    detectedDbPlatform: effective,
+    confidence: platformOverride ? "high" : detected.confidence,
+    reasons: detected.reasons,
+  };
+}
+
 export async function POST(request: Request) {
   try {
     const { supabase } = await requireAuth("owner");
 
     const formData = await request.formData();
-    const rawPlatform = String(formData.get("platform") || "") as OrderPlatform;
-    const dbPlatform = PLATFORM_DB_MAP[rawPlatform];
-    if (!dbPlatform) {
-      throw new AppError("VALIDATION", "Platform marketplace tidak valid.");
+    const legacyPlatformRaw = String(formData.get("platform") || "") as OrderPlatform;
+    const legacyPlatformOverride = PLATFORM_TO_DB[legacyPlatformRaw];
+
+    const filePlatformInputs = parseJsonMap<OrderPlatform>(formData.get("filePlatforms"), "filePlatforms");
+    const fileMappingInputs = parseJsonMap<MarketplaceColumnMapping>(
+      formData.get("fileMappings"),
+      "fileMappings"
+    );
+
+    let legacyMapping: MarketplaceColumnMapping | undefined;
+    const rawMapping = formData.get("mapping");
+    if (typeof rawMapping === "string" && rawMapping.trim()) {
+      try {
+        legacyMapping = JSON.parse(rawMapping) as MarketplaceColumnMapping;
+      } catch {
+        throw new AppError("VALIDATION", "Format pemetaan kolom tidak valid.");
+      }
     }
 
     const files = formData
@@ -46,101 +243,139 @@ export async function POST(request: Request) {
       .filter((entry): entry is File => entry instanceof File);
 
     if (files.length === 0) {
-      throw new AppError("VALIDATION", "Pilih minimal satu file laporan (.csv, .xls, atau .xlsx).");
+      throw new AppError(
+        "VALIDATION",
+        "Pilih minimal satu file laporan (.pdf, .csv, .xls, atau .xlsx)."
+      );
     }
 
-    let customMapping: MarketplaceColumnMapping | undefined;
-    const rawMapping = formData.get("mapping");
-    if (typeof rawMapping === "string" && rawMapping.trim()) {
-      try {
-        customMapping = JSON.parse(rawMapping) as MarketplaceColumnMapping;
-      } catch {
-        throw new AppError("VALIDATION", "Format pemetaan kolom tidak valid.");
-      }
-    }
-
-    const hash = crypto.createHash("sha256");
+    const combinedHash = crypto.createHash("sha256");
     let totalFileSize = 0;
-    let detectedHeaders: string[] = [];
-    let resolvedMapping: MarketplaceColumnMapping = {};
+    let firstDetectedHeaders: string[] = [];
+    let firstResolvedMapping: MarketplaceColumnMapping = {};
 
+    const fileDetections: ImportFileDetection[] = [];
     const parsedRecordsWithMeta: Array<{
       fileName: string;
       rowNumber: number;
+      dbPlatform: SupportedMarketplacePlatform;
       record: MarketplaceOrderRecord;
     }> = [];
     const invalidRows: ImportRowPreview[] = [];
+    let hardCorruptCount = 0;
 
     for (const file of files) {
-      const ext = file.name.split(".").pop()?.toLowerCase() || "";
+      const ext = (file.name.split(".").pop()?.toLowerCase() || "") as "pdf" | "csv" | "xls" | "xlsx";
       if (!ALLOWED_EXTENSIONS.has(ext)) {
         throw new AppError(
           "IMPORT_INVALID",
-          `Format file "${file.name}" tidak didukung. Gunakan .csv, .xls, atau .xlsx.`
+          `Format file "${file.name}" tidak didukung. Gunakan .pdf, .csv, .xls, atau .xlsx.`
         );
       }
       if (file.size <= 0) {
         throw new AppError("IMPORT_INVALID", `File "${file.name}" kosong.`);
       }
       if (file.size > MAX_FILE_BYTES) {
-        throw new AppError(
-          "IMPORT_INVALID",
-          `Ukuran file "${file.name}" melebihi batas 10 MB.`
-        );
+        throw new AppError("IMPORT_INVALID", `Ukuran file "${file.name}" melebihi batas 10 MB.`);
       }
 
       const arrayBuf = await file.arrayBuffer();
       const uint8 = new Uint8Array(arrayBuf);
+      const fileHash = crypto.createHash("sha256").update(uint8).digest("hex");
+
       totalFileSize += file.size;
-      hash.update(file.name);
-      hash.update(uint8);
+      combinedHash.update(file.name);
+      combinedHash.update(uint8);
 
-      let result;
-      if (ext === "csv") {
-        const text = new TextDecoder("utf-8").decode(uint8);
-        result = parseReportCSV(text, dbPlatform, customMapping);
-      } else {
-        const workbook = XLSX.read(uint8, {
-          type: "array",
-          cellDates: false,
-          cellNF: false,
-          cellText: false,
-        });
-        const firstSheetName = workbook.SheetNames[0];
-        if (!firstSheetName) {
-          throw new AppError(
-            "IMPORT_INVALID",
-            `Workbook "${file.name}" tidak memiliki sheet data.`
-          );
-        }
-        const sheet = workbook.Sheets[firstSheetName];
-        const rawGrid = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
-          header: 1,
-          raw: true,
-          defval: "",
-        });
-        const stringGrid = rawGrid.map((row) =>
-          Array.isArray(row) ? row.map(normalizeCellValue) : []
-        );
-        result = parseTabularMarketplaceRows(stringGrid, dbPlatform, customMapping);
-      }
-
-      if (detectedHeaders.length === 0 && result.detectedHeaders.length > 0) {
-        detectedHeaders = result.detectedHeaders;
-        resolvedMapping = result.mapping;
-      }
-
-      result.records.forEach((rec, idx) => {
-        parsedRecordsWithMeta.push({
+      const sigCheck = validateFileSignature(ext, uint8);
+      if (!sigCheck.valid) {
+        hardCorruptCount += 1;
+        fileDetections.push({
           fileName: file.name,
-          rowNumber: result.headerRowNumber + idx + 1,
-          record: rec,
+          fileExtension: ext,
+          fileHash,
+          fileSize: file.size,
+          platform: null,
+          confidence: "low",
+          reasons: [],
+          detectedHeaders: [],
+          mapping: {},
+          needsConfirmation: false,
+          rowCount: 0,
+          errorMessage: sigCheck.reason,
         });
+        invalidRows.push({
+          rowNumber: invalidRows.length + 1,
+          fileName: file.name,
+          platformOrderId: null,
+          orderDate: null,
+          grossAmount: null,
+          discountAmount: null,
+          platformFee: null,
+          refundAmount: null,
+          netAmount: null,
+          status: "invalid",
+          reason: `[${file.name}] ${sigCheck.reason || "Tanda tangan file tidak valid."}`,
+        });
+        continue;
+      }
+
+      const overrideOrderPlatform = filePlatformInputs[file.name];
+      const dbOverride =
+        (overrideOrderPlatform ? PLATFORM_TO_DB[overrideOrderPlatform] : undefined) ??
+        legacyPlatformOverride;
+      const customMapping = fileMappingInputs[file.name] ?? legacyMapping;
+
+      const { parseResult, detectedDbPlatform, confidence, reasons } = await parseSingleUploadedFile(
+        file.name,
+        ext,
+        uint8,
+        dbOverride,
+        customMapping
+      );
+
+      if (firstDetectedHeaders.length === 0 && parseResult.detectedHeaders.length > 0) {
+        firstDetectedHeaders = parseResult.detectedHeaders;
+        firstResolvedMapping = parseResult.mapping;
+      }
+
+      const needsConfirmation = !detectedDbPlatform || (confidence === "low" && !dbOverride);
+      const hasMappingError = parseResult.errors.some((e) => /pemetaan kolom|kolom wajib/i.test(e.reason));
+
+      fileDetections.push({
+        fileName: file.name,
+        fileExtension: ext,
+        fileHash,
+        fileSize: file.size,
+        platform: detectedDbPlatform ? DB_TO_PLATFORM[detectedDbPlatform] : null,
+        confidence,
+        reasons,
+        headerRowNumber: parseResult.headerRowNumber,
+        detectedHeaders: parseResult.detectedHeaders,
+        mapping: parseResult.mapping,
+        needsConfirmation,
+        needsColumnMapping: hasMappingError,
+        rowCount: parseResult.records.length,
+        errorMessage: parseResult.records.length === 0 ? parseResult.errors[0]?.reason : undefined,
       });
 
-      result.errors.forEach((err) => {
+      if (detectedDbPlatform && !needsConfirmation) {
+        parseResult.records.forEach((rec, idx) => {
+          const recPlatform = rec.platform ?? detectedDbPlatform;
+          parsedRecordsWithMeta.push({
+            fileName: file.name,
+            rowNumber: parseResult.headerRowNumber + idx + 1,
+            dbPlatform: recPlatform,
+            record: { ...rec, platform: recPlatform },
+          });
+        });
+      }
+
+      parseResult.errors.forEach((err) => {
         invalidRows.push({
           rowNumber: err.rowNumber,
+          fileName: file.name,
+          platform: detectedDbPlatform ? DB_TO_PLATFORM[detectedDbPlatform] : undefined,
           platformOrderId: null,
           orderDate: null,
           grossAmount: null,
@@ -154,46 +389,57 @@ export async function POST(request: Request) {
       });
     }
 
-    if (parsedRecordsWithMeta.length === 0 && invalidRows.length > 0) {
+    const hasInteractiveNeeds = fileDetections.some((d) => d.needsConfirmation || d.needsColumnMapping);
+
+    if (parsedRecordsWithMeta.length === 0 && invalidRows.length > 0 && !hasInteractiveNeeds) {
       return NextResponse.json(
         {
           error: {
             code: "IMPORT_INVALID",
             message: invalidRows[0].reason || "Tidak ada baris transaksi valid yang dapat dipratinjau.",
           },
-          detectedHeaders,
-          mapping: resolvedMapping,
+          detectedHeaders: firstDetectedHeaders,
+          mapping: firstResolvedMapping,
+          fileDetections,
           rows: invalidRows,
         },
-        { status: 422 }
+        { status: hardCorruptCount === files.length ? 422 : 422 }
       );
     }
 
-    // Cross-batch deduplication against database marketplace_sales
-    const orderIds = Array.from(
-      new Set(parsedRecordsWithMeta.map((item) => item.record.platformOrderId))
-    );
-    const existingByOrderId = new Map<string, { netAmount: number }>();
+    // Cross-batch deduplication against database marketplace_sales grouped per platform
+    const orderIdsByPlatform = new Map<SupportedMarketplacePlatform, Set<string>>();
+    for (const item of parsedRecordsWithMeta) {
+      const set = orderIdsByPlatform.get(item.dbPlatform) ?? new Set<string>();
+      set.add(item.record.platformOrderId);
+      orderIdsByPlatform.set(item.dbPlatform, set);
+    }
 
-    for (let i = 0; i < orderIds.length; i += 200) {
-      const slice = orderIds.slice(i, i + 200);
-      if (slice.length === 0) continue;
-      const { data: existingRows, error: existingErr } = await supabase
-        .from("marketplace_sales")
-        .select("platform_order_id, net_amount")
-        .eq("platform", dbPlatform)
-        .in("platform_order_id", slice);
+    const existingByPlatformOrder = new Map<string, { netAmount: number }>();
 
-      if (existingErr) {
-        throw new AppError("UNAVAILABLE", "Gagal memverifikasi duplikat lintas batch di database.");
-      }
-      for (const row of existingRows || []) {
-        existingByOrderId.set(String(row.platform_order_id), {
-          netAmount: Number(row.net_amount ?? 0),
-        });
+    for (const [dbPlat, idSet] of orderIdsByPlatform.entries()) {
+      const ids = Array.from(idSet);
+      for (let i = 0; i < ids.length; i += 200) {
+        const slice = ids.slice(i, i + 200);
+        if (slice.length === 0) continue;
+        const { data: existingRows, error: existingErr } = await supabase
+          .from("marketplace_sales")
+          .select("platform_order_id, net_amount")
+          .eq("platform", dbPlat)
+          .in("platform_order_id", slice);
+
+        if (existingErr) {
+          throw new AppError("UNAVAILABLE", "Gagal memverifikasi duplikat lintas batch di database.");
+        }
+        for (const row of existingRows || []) {
+          existingByPlatformOrder.set(`${dbPlat}:${String(row.platform_order_id)}`, {
+            netAmount: Number(row.net_amount ?? 0),
+          });
+        }
       }
     }
 
+    // Cross-file deduplication across PDF / CSV / XLSX within the same upload batch
     const seenInUpload = new Set<string>();
     const rows: ImportRowPreview[] = [...invalidRows];
     const validRecords: MarketplaceOrderRecord[] = [];
@@ -205,22 +451,23 @@ export async function POST(request: Request) {
     };
     let acceptedNetTotal = 0;
 
-    parsedRecordsWithMeta.forEach(({ rowNumber, record }) => {
-      const id = record.platformOrderId;
+    parsedRecordsWithMeta.forEach(({ fileName, rowNumber, dbPlatform, record }) => {
+      const compositeKey = `${dbPlatform}:${record.platformOrderId}`;
+      const orderPlatLabel = DB_TO_PLATFORM[dbPlatform];
       let status: ImportRowPreview["status"] = "valid";
       let reason: string | undefined;
 
-      if (seenInUpload.has(id)) {
+      if (seenInUpload.has(compositeKey)) {
         status = "duplicate";
-        reason = "Duplikat ID pesanan di file unggahan";
+        reason = `Duplikat ID pesanan ${record.platformOrderId} antar file/baris unggahan`;
         counts.duplicate += 1;
       } else {
-        seenInUpload.add(id);
-        const existingDb = existingByOrderId.get(id);
+        seenInUpload.add(compositeKey);
+        const existingDb = existingByPlatformOrder.get(compositeKey);
         if (existingDb) {
           if (Math.round(existingDb.netAmount) === Math.round(record.netAmount)) {
             status = "duplicate";
-            reason = "Pesanan sudah pernah diimpor pada batch sebelumnya";
+            reason = "Pesanan sudah pernah diimpor pada batch sebelumnya (PDF/CSV/Excel)";
             counts.duplicate += 1;
           } else {
             status = "conflict";
@@ -236,11 +483,15 @@ export async function POST(request: Request) {
 
       rows.push({
         rowNumber,
-        platformOrderId: id,
+        platform: orderPlatLabel,
+        fileName,
+        deliveredTime: record.deliveredTime ?? null,
+        platformOrderId: record.platformOrderId,
         orderDate: record.orderDate.slice(0, 10),
         grossAmount: record.grossAmount,
         discountAmount: record.discountAmount,
         platformFee: record.platformFee,
+        taxAmount: record.taxAmount ?? 0,
         refundAmount: record.refundAmount,
         netAmount: record.netAmount,
         status,
@@ -250,15 +501,26 @@ export async function POST(request: Request) {
 
     rows.sort((a, b) => a.rowNumber - b.rowNumber);
 
-    const fileHash = hash.digest("hex");
+    const uniqueDetectedPlatforms = Array.from(
+      new Set(
+        fileDetections
+          .map((d) => d.platform)
+          .filter((p): p is OrderPlatform => p !== null)
+      )
+    );
+    const summaryPlatform: OrderPlatform | "Campuran" =
+      uniqueDetectedPlatforms.length === 1 ? uniqueDetectedPlatforms[0] : "Campuran";
+
+    const fileHash = combinedHash.digest("hex");
     return NextResponse.json({
       previewId: `mkt-prev-${fileHash.slice(0, 12)}-${Date.now()}`,
-      platform: rawPlatform,
+      platform: summaryPlatform,
       fileName: files.map((f) => f.name).join(", "),
       fileHash,
       totalFileSize,
-      detectedHeaders,
-      mapping: resolvedMapping,
+      detectedHeaders: firstDetectedHeaders,
+      mapping: firstResolvedMapping,
+      fileDetections,
       reportType: "order" as const,
       counts,
       acceptedNetTotal,

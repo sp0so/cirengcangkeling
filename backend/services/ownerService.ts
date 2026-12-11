@@ -8,6 +8,7 @@ import type {
   ExpenseInput,
   FinanceSummaryDTO,
   ImportColumnMapping,
+  ImportFileDetection,
   ImportPreviewResult,
   MarketplaceBatchDTO,
   OrderPlatform,
@@ -41,10 +42,11 @@ function normalizePlatformLabel(raw: unknown): OrderPlatform {
 }
 
 interface CachedImportPreview {
-  platform: OrderPlatform;
+  platform: OrderPlatform | 'Campuran';
   fileName: string;
   fileHash?: string;
   totalFileSize?: number;
+  fileDetections?: ImportFileDetection[];
   counts: ImportPreviewResult['counts'];
   validRecords: MarketplaceOrderRecord[];
 }
@@ -713,7 +715,13 @@ export const ownerService = {
 
   async previewMarketplaceImport(
     files: File[],
-    platform: OrderPlatform,
+    options?:
+      | {
+          platformOverrides?: Record<string, OrderPlatform>;
+          mappingOverrides?: Record<string, ImportColumnMapping>;
+          defaultMapping?: ImportColumnMapping;
+        }
+      | OrderPlatform,
     customMapping?: ImportColumnMapping
   ): Promise<ImportPreviewResult> {
     if (files.length === 0) {
@@ -721,10 +729,24 @@ export const ownerService = {
     }
 
     const formData = new FormData();
-    formData.set('platform', platform);
     files.forEach((file) => formData.append('files', file));
-    if (customMapping && Object.keys(customMapping).length > 0) {
-      formData.set('mapping', JSON.stringify(customMapping));
+
+    if (typeof options === 'string') {
+      formData.set('platform', options);
+      if (customMapping && Object.keys(customMapping).length > 0) {
+        formData.set('mapping', JSON.stringify(customMapping));
+      }
+    } else if (options) {
+      if (options.platformOverrides && Object.keys(options.platformOverrides).length > 0) {
+        formData.set('filePlatforms', JSON.stringify(options.platformOverrides));
+      }
+      if (options.mappingOverrides && Object.keys(options.mappingOverrides).length > 0) {
+        formData.set('fileMappings', JSON.stringify(options.mappingOverrides));
+      }
+      const mappingFallback = options.defaultMapping ?? customMapping;
+      if (mappingFallback && Object.keys(mappingFallback).length > 0) {
+        formData.set('mapping', JSON.stringify(mappingFallback));
+      }
     }
 
     const response = await fetch('/api/marketplace/import/preview', {
@@ -749,6 +771,7 @@ export const ownerService = {
       fileName: payload.fileName,
       fileHash: payload.fileHash,
       totalFileSize: payload.totalFileSize,
+      fileDetections: payload.fileDetections,
       counts: payload.counts,
       validRecords: Array.isArray(payload.validRecords) ? payload.validRecords : [],
     });
@@ -760,6 +783,7 @@ export const ownerService = {
       fileHash: payload.fileHash,
       detectedHeaders: payload.detectedHeaders,
       mapping: payload.mapping,
+      fileDetections: payload.fileDetections,
       reportType: payload.reportType,
       counts: payload.counts,
       acceptedNetTotal: payload.acceptedNetTotal,
@@ -786,6 +810,7 @@ export const ownerService = {
         fileName: cached.fileName,
         fileHash: cached.fileHash,
         totalFileSize: cached.totalFileSize,
+        fileDetections: cached.fileDetections,
         counts: cached.counts,
         records: cached.validRecords,
       }),

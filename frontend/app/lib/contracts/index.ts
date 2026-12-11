@@ -226,11 +226,15 @@ export interface FinanceSummaryDTO {
 
 export interface ImportRowPreview {
   rowNumber: number;
+  platform?: OrderPlatform;
+  fileName?: string;
+  deliveredTime?: string | null;
   platformOrderId: string | null;
   orderDate: string | null;
   grossAmount: number | null;
   discountAmount: number | null;
   platformFee: number | null;
+  taxAmount?: number | null;
   refundAmount: number | null;
   netAmount: number | null;
   status: 'valid' | 'duplicate' | 'conflict' | 'invalid';
@@ -240,9 +244,11 @@ export interface ImportRowPreview {
 export interface ImportColumnMapping {
   orderId?: string;
   orderDate?: string;
+  deliveredTime?: string;
   grossAmount?: string;
   discountAmount?: string;
   platformFee?: string;
+  taxAmount?: string;
   netAmount?: string;
   refundAmount?: string;
   status?: string;
@@ -251,13 +257,31 @@ export interface ImportColumnMapping {
   customerName?: string;
 }
 
+export interface ImportFileDetection {
+  fileName: string;
+  fileExtension: 'pdf' | 'csv' | 'xls' | 'xlsx';
+  fileHash: string;
+  fileSize: number;
+  platform: OrderPlatform | null;
+  confidence: 'high' | 'medium' | 'low';
+  reasons: string[];
+  headerRowNumber?: number;
+  detectedHeaders: string[];
+  mapping: ImportColumnMapping;
+  needsConfirmation: boolean;
+  needsColumnMapping?: boolean;
+  rowCount: number;
+  errorMessage?: string;
+}
+
 export interface ImportPreviewResult {
   previewId: string;
-  platform: OrderPlatform;
+  platform: OrderPlatform | 'Campuran';
   fileName: string;
   fileHash?: string;
   detectedHeaders?: string[];
   mapping?: ImportColumnMapping;
+  fileDetections?: ImportFileDetection[];
   reportType: 'order' | 'item' | 'aggregate';
   counts: {
     valid: number;

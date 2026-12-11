@@ -23,13 +23,20 @@ import { IconCheckCircle, IconClose, IconMarketplace, IconUpload } from '../../.
 
 type ImportTab = 'upload' | 'consolidated' | 'history';
 
+const PLATFORM_OPTIONS: Array<{ value: OrderPlatform; label: string }> = [
+  { value: 'ShopeeFood', label: 'ShopeeFood' },
+  { value: 'Shopee', label: 'Shopee' },
+  { value: 'GoFood', label: 'GoFood' },
+  { value: 'GrabFood', label: 'GrabFood' },
+];
+
 export default function OwnerMarketplaceImportPage() {
   const isDevPreview = useIsolatedSandboxPreview();
   const { showToast } = useSessionAndToast();
 
   const [activeTab, setActiveTab] = useState<ImportTab>('upload');
-  const [platform, setPlatform] = useState<OrderPlatform>('ShopeeFood');
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+  const [platformOverrides, setPlatformOverrides] = useState<Record<string, OrderPlatform>>({});
   const [columnMapping, setColumnMapping] = useState<ImportColumnMapping>({});
   const [showMappingEditor, setShowMappingEditor] = useState(false);
   const [preview, setPreview] = useState<ImportPreviewResult | null>(null);
@@ -87,33 +94,60 @@ export default function OwnerMarketplaceImportPage() {
     });
     setPreview(null);
     setColumnMapping({});
+    setShowMappingEditor(false);
     setImportError(null);
     e.currentTarget.value = '';
   };
 
   const handleRemoveFile = (index: number) => {
+    const target = selectedFiles[index];
     setSelectedFiles((prev) => prev.filter((_, idx) => idx !== index));
+    if (target) {
+      setPlatformOverrides((prev) => {
+        const next = { ...prev };
+        delete next[target.name];
+        return next;
+      });
+    }
     setPreview(null);
     setImportError(null);
   };
 
-  const handleGeneratePreview = async (overrideMapping?: ImportColumnMapping) => {
+  const handleGeneratePreview = async (
+    overridePlatforms?: Record<string, OrderPlatform>,
+    overrideMapping?: ImportColumnMapping
+  ) => {
     if (previewLoading) return;
     setImportError(null);
     setPreviewLoading(true);
     try {
-      const mappingToUse = overrideMapping ?? columnMapping;
-      const result = await ownerService.previewMarketplaceImport(
-        selectedFiles,
-        platform,
-        Object.keys(mappingToUse).length > 0 ? mappingToUse : undefined
-      );
+      const activePlatforms = overridePlatforms ?? platformOverrides;
+      const activeMapping = overrideMapping ?? columnMapping;
+
+      const result = await ownerService.previewMarketplaceImport(selectedFiles, {
+        platformOverrides: Object.keys(activePlatforms).length > 0 ? activePlatforms : undefined,
+        defaultMapping: Object.keys(activeMapping).length > 0 ? activeMapping : undefined,
+      });
+
       setPreview(result);
       if (result.mapping) {
         setColumnMapping(result.mapping);
       }
+
+      const needsAttention = Boolean(
+        result.fileDetections?.some((d) => d.needsConfirmation || d.needsColumnMapping)
+      );
+      if (needsAttention) {
+        setShowMappingEditor(true);
+      }
+
       setCommitIdempotency(`mkt-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
-      showToast(`Pratinjau ${result.rows.length} baris berhasil dibuat.`, 'success');
+      showToast(
+        needsAttention
+          ? 'Beberapa file memerlukan konfirmasi platform atau pemetaan kolom.'
+          : `Pratinjau ${result.rows.length} baris (${result.platform}) berhasil dibuat.`,
+        needsAttention ? 'info' : 'success'
+      );
     } catch (err) {
       setImportError(err instanceof Error ? err.message : 'Gagal memproses pratinjau file.');
     } finally {
@@ -138,7 +172,9 @@ export default function OwnerMarketplaceImportPage() {
       showToast('Batch impor berhasil disimpan ke database.', 'success');
       setPreview(null);
       setSelectedFiles([]);
+      setPlatformOverrides({});
       setColumnMapping({});
+      setShowMappingEditor(false);
       await loadBatches();
     } catch (err) {
       setImportError(err instanceof Error ? err.message : 'Gagal menyimpan batch impor.');
@@ -147,12 +183,88 @@ export default function OwnerMarketplaceImportPage() {
     }
   };
 
+  const detections = preview?.fileDetections ?? [];
+  const hasUncertainFiles = detections.some((d) => d.needsConfirmation || d.needsColumnMapping);
+
   const previewColumns: Column<ImportRowPreview>[] = [
     { key: 'row', header: '#', render: (r) => <span className="tabular-nums">{r.rowNumber}</span> },
-    { key: 'orderId', header: 'ID Pesanan', render: (r) => <span className="font-mono font-semibold">{r.platformOrderId || '-'}</span> },
-    { key: 'date', header: 'Tanggal', render: (r) => <span className="text-xs text-[#6B5A68]">{r.orderDate || '-'}</span> },
-    { key: 'gross', header: 'Bruto', align: 'right', render: (r) => <span className="tabular-nums">{r.grossAmount !== null ? formatCurrency(r.grossAmount) : '-'}</span> },
-    { key: 'net', header: 'Bersih', align: 'right', render: (r) => <span className="font-bold tabular-nums">{r.netAmount !== null ? formatCurrency(r.netAmount) : '-'}</span> },
+    {
+      key: 'platform',
+      header: 'Platform',
+      render: (r) => (
+        <div className="flex flex-col gap-0.5">
+          {r.platform ? <Badge tone="secondary">{r.platform}</Badge> : <span>-</span>}
+          {r.fileName && selectedFiles.length > 1 && (
+            <span className="text-[10px] text-[#6B5A68] truncate max-w-[140px]" title={r.fileName}>
+              {r.fileName}
+            </span>
+          )}
+        </div>
+      ),
+    },
+    {
+      key: 'orderId',
+      header: 'ID Pesanan',
+      render: (r) => <span className="font-mono font-semibold">{r.platformOrderId || '-'}</span>,
+    },
+    {
+      key: 'date',
+      header: 'Tanggal & Waktu',
+      render: (r) => (
+        <span className="text-xs text-[#6B5A68]">
+          {r.orderDate || '-'}
+          {r.deliveredTime ? ` • ${r.deliveredTime}` : ''}
+        </span>
+      ),
+    },
+    {
+      key: 'gross',
+      header: 'Bruto',
+      align: 'right',
+      render: (r) => (
+        <span className="tabular-nums">
+          {r.grossAmount !== null ? formatCurrency(r.grossAmount) : '-'}
+        </span>
+      ),
+    },
+    {
+      key: 'discount',
+      header: 'Promo/Diskon',
+      align: 'right',
+      render: (r) => (
+        <span className="tabular-nums text-[#6B5A68]">
+          {r.discountAmount !== null && r.discountAmount > 0
+            ? `-${formatCurrency(r.discountAmount)}`
+            : r.discountAmount === 0
+              ? 'Rp 0'
+              : '-'}
+        </span>
+      ),
+    },
+    {
+      key: 'fee',
+      header: 'Komisi/Pajak',
+      align: 'right',
+      render: (r) => {
+        if (r.platformFee === null) return <span>-</span>;
+        const totalDed = (r.platformFee ?? 0) + (r.taxAmount ?? 0);
+        return (
+          <span className="tabular-nums text-[#6B5A68]">
+            {totalDed > 0 ? `-${formatCurrency(totalDed)}` : 'Rp 0'}
+          </span>
+        );
+      },
+    },
+    {
+      key: 'net',
+      header: 'Bersih',
+      align: 'right',
+      render: (r) => (
+        <span className="font-bold tabular-nums">
+          {r.netAmount !== null ? formatCurrency(r.netAmount) : '-'}
+        </span>
+      ),
+    },
     {
       key: 'status',
       header: 'Status Validasi',
@@ -187,26 +299,42 @@ export default function OwnerMarketplaceImportPage() {
         </div>
       ),
     },
-    { key: 'orders', header: 'Order', align: 'right', render: (r) => <span className="tabular-nums">{formatNumber(r.totalOrders)}</span> },
-    { key: 'net', header: 'Pendapatan Bersih', align: 'right', render: (r) => <span className="font-bold text-[#156C3B] tabular-nums">{formatCurrency(r.netAmount)}</span> },
-    { key: 'importedAt', header: 'Diimpor', render: (r) => <span className="text-xs text-[#6B5A68]">{formatDateTime(r.importedAt)}</span> },
+    {
+      key: 'orders',
+      header: 'Order',
+      align: 'right',
+      render: (r) => <span className="tabular-nums">{formatNumber(r.totalOrders)}</span>,
+    },
+    {
+      key: 'net',
+      header: 'Pendapatan Bersih',
+      align: 'right',
+      render: (r) => (
+        <span className="font-bold text-[#156C3B] tabular-nums">{formatCurrency(r.netAmount)}</span>
+      ),
+    },
+    {
+      key: 'importedAt',
+      header: 'Diimpor',
+      render: (r) => <span className="text-xs text-[#6B5A68]">{formatDateTime(r.importedAt)}</span>,
+    },
   ];
 
-  const chronologicalBatches = [...batches].sort((a, b) =>
-    a.periodLabel.localeCompare(b.periodLabel) || a.importedAt.localeCompare(b.importedAt)
+  const chronologicalBatches = [...batches].sort(
+    (a, b) => a.periodLabel.localeCompare(b.periodLabel) || a.importedAt.localeCompare(b.importedAt)
   );
   const consolidatedGross = batches.reduce((acc, b) => acc + b.grossAmount, 0);
   const consolidatedFee = batches.reduce((acc, b) => acc + b.platformFee + b.discountAmount, 0);
   const consolidatedNet = batches.reduce((acc, b) => acc + b.netAmount, 0);
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-6 min-w-0 max-w-full overflow-x-hidden">
       <div>
         <h1 className="text-2xl sm:text-[28px] font-bold tracking-tight text-[#231821]">
           Impor Laporan Marketplace
         </h1>
         <p className="text-sm text-[#6B5A68] mt-1">
-          Unggah multi-file laporan ShopeeFood, Shopee, GoFood, atau GrabFood (.csv, .xls, .xlsx) untuk pratinjau duplikat & konsolidasi kronologis.
+          Unggah satu atau beberapa file laporan (.pdf, .xlsx, .xls, .csv) dari ShopeeFood, Shopee, GoFood, atau GrabFood. Sistem mendeteksi platform, tanggal, nilai keuangan, dan duplikat lintas format secara otomatis.
         </p>
       </div>
 
@@ -224,30 +352,17 @@ export default function OwnerMarketplaceImportPage() {
       </Card>
 
       {activeTab === 'upload' ? (
-        <div className="flex flex-col gap-5">
+        <div className="flex flex-col gap-5 min-w-0">
           <Card variant="elevated" padding="lg" className="flex flex-col gap-5">
             <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
-              <div className="md:col-span-4">
-                <Select
-                  label="Platform Sumber"
-                  value={platform}
-                  onChange={(e) => setPlatform(e.target.value as OrderPlatform)}
-                  options={[
-                    { value: 'ShopeeFood', label: 'ShopeeFood' },
-                    { value: 'Shopee', label: 'Shopee' },
-                    { value: 'GoFood', label: 'GoFood' },
-                    { value: 'GrabFood', label: 'GrabFood' },
-                  ]}
-                />
-              </div>
-              <div className="md:col-span-5">
+              <div className="md:col-span-9">
                 <label className="block text-xs font-semibold text-[#231821] mb-1.5">
-                  Pilih File Laporan (.xlsx, .xls, .csv)
+                  Pilih File Laporan (.pdf, .xlsx, .xls, .csv)
                 </label>
                 <input
                   type="file"
                   multiple
-                  accept=".xlsx,.xls,.csv"
+                  accept=".pdf,.xlsx,.xls,.csv"
                   onChange={handleFileChange}
                   className="block w-full text-xs text-[#6B5A68] file:mr-3 file:py-2.5 file:px-4 file:rounded-[12px] file:border file:border-[#DFC8DD] file:text-xs file:font-semibold file:bg-[#FAF5FA] file:text-[#572154] hover:file:bg-[#F6ECF5] cursor-pointer"
                 />
@@ -275,7 +390,7 @@ export default function OwnerMarketplaceImportPage() {
                     key={`${file.name}-${file.size}`}
                     className="inline-flex items-center gap-1.5 rounded-full bg-[#FAF5FA] border border-[#DFC8DD] px-3 py-1 text-xs font-medium text-[#231821]"
                   >
-                    <span>
+                    <span className="truncate max-w-[230px]">
                       {file.name} ({Math.max(1, Math.round(file.size / 1024))} KB)
                     </span>
                     <button
@@ -291,58 +406,118 @@ export default function OwnerMarketplaceImportPage() {
               </div>
             )}
 
-            {preview?.detectedHeaders && preview.detectedHeaders.length > 0 && (
+            {detections.length > 0 && (
               <div className="rounded-[16px] bg-[#FAF5FA] border border-[#EAD7E8] p-4 flex flex-col gap-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs font-semibold text-[#572154]">
-                    Pemetaan Kolom Laporan ({preview.detectedHeaders.length} kolom terdeteksi)
-                  </p>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setShowMappingEditor((prev) => !prev)}
-                  >
-                    {showMappingEditor ? 'Tutup Pemetaan' : 'Sesuaikan Pemetaan Kolom'}
-                  </Button>
+                  <div>
+                    <p className="text-xs font-semibold text-[#572154]">
+                      Deteksi Otomatis File & Platform ({detections.length} berkas)
+                    </p>
+                    <p className="text-[11px] text-[#6B5A68]">
+                      Platform dikenali dari isi dokumen, header kolom, dan struktur laporan.
+                    </p>
+                  </div>
+                  {(hasUncertainFiles ||
+                    (preview?.detectedHeaders && preview.detectedHeaders.length > 0)) && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setShowMappingEditor((prev) => !prev)}
+                    >
+                      {showMappingEditor
+                        ? 'Tutup Konfirmasi Manual'
+                        : 'Konfirmasi Platform / Pemetaan'}
+                    </Button>
+                  )}
                 </div>
-                {showMappingEditor && (
+
+                <div className="flex flex-wrap gap-2 min-w-0">
+                  {detections.map((item) => (
+                    <div
+                      key={`${item.fileName}-${item.fileHash}`}
+                      className="inline-flex flex-wrap items-center gap-2 max-w-full rounded-[12px] bg-white border border-[#EAD7E8] px-3 py-1.5 text-xs"
+                    >
+                      <span className="font-semibold text-[#231821] max-w-[145px] truncate" title={item.fileName}>
+                        {item.fileName}
+                      </span>
+                      <Badge
+                        tone={
+                          item.needsConfirmation
+                            ? 'warning'
+                            : item.platform
+                            ? 'secondary'
+                            : 'error'
+                        }
+                      >
+                        {item.platform || 'Belum Terdeteksi'}
+                      </Badge>
+                      <span className="text-[11px] text-[#6B5A68] tabular-nums">
+                        {item.rowCount} baris
+                      </span>
+                    </div>
+                  ))}
+                </div>
+
+                {(showMappingEditor || hasUncertainFiles) && (
                   <div className="flex flex-col gap-3 pt-2 border-t border-[#EAD7E8]">
-                    <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-                      {(
-                        [
-                          { key: 'orderId', label: 'ID Pesanan' },
-                          { key: 'orderDate', label: 'Tanggal/Waktu' },
-                          { key: 'grossAmount', label: 'Nilai Bruto' },
-                          { key: 'discountAmount', label: 'Diskon' },
-                          { key: 'platformFee', label: 'Komisi/Fee' },
-                          { key: 'netAmount', label: 'Nilai Bersih' },
-                        ] as const
-                      ).map((field) => (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {detections.map((det) => (
                         <Select
-                          key={field.key}
-                          label={field.label}
-                          value={columnMapping[field.key] || ''}
-                          placeholder="Deteksi otomatis"
-                          onChange={(e) =>
-                            setColumnMapping((prev) => ({
+                          key={`plat-${det.fileName}`}
+                          label={`Konfirmasi Platform (${det.fileName})`}
+                          value={platformOverrides[det.fileName] || det.platform || ''}
+                          placeholder="Pilih platform..."
+                          onChange={(e) => {
+                            const val = e.target.value as OrderPlatform;
+                            setPlatformOverrides((prev) => ({
                               ...prev,
-                              [field.key]: e.target.value || undefined,
-                            }))
-                          }
-                          options={preview.detectedHeaders!.map((h) => ({ value: h, label: h }))}
+                              [det.fileName]: val,
+                            }));
+                          }}
+                          options={PLATFORM_OPTIONS}
                         />
                       ))}
                     </div>
+
+                    {preview?.detectedHeaders && preview.detectedHeaders.length > 0 && (
+                      <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+                        {(
+                          [
+                            { key: 'orderId', label: 'ID Pesanan' },
+                            { key: 'orderDate', label: 'Tanggal/Waktu' },
+                            { key: 'grossAmount', label: 'Nilai Bruto' },
+                            { key: 'discountAmount', label: 'Diskon/Promo' },
+                            { key: 'platformFee', label: 'Komisi/Fee' },
+                            { key: 'netAmount', label: 'Nilai Bersih' },
+                          ] as const
+                        ).map((field) => (
+                          <Select
+                            key={field.key}
+                            label={field.label}
+                            value={columnMapping[field.key] || ''}
+                            placeholder="Deteksi otomatis"
+                            onChange={(e) =>
+                              setColumnMapping((prev) => ({
+                                ...prev,
+                                [field.key]: e.target.value || undefined,
+                              }))
+                            }
+                            options={preview.detectedHeaders!.map((h) => ({ value: h, label: h }))}
+                          />
+                        ))}
+                      </div>
+                    )}
+
                     <div className="flex justify-end">
                       <Button
                         type="button"
                         variant="secondary"
                         size="sm"
                         loading={previewLoading}
-                        onClick={() => void handleGeneratePreview(columnMapping)}
+                        onClick={() => void handleGeneratePreview(platformOverrides, columnMapping)}
                       >
-                        Terapkan Pemetaan & Pratinjau Ulang
+                        Terapkan Konfirmasi & Pratinjau Ulang
                       </Button>
                     </div>
                   </div>
@@ -351,27 +526,38 @@ export default function OwnerMarketplaceImportPage() {
             )}
 
             {importError && (
-              <div role="alert" className="rounded-[14px] bg-[#FCE8E6] border border-[#BA1A1A]/30 px-4 py-3 text-xs font-medium text-[#93000A]">
+              <div
+                role="alert"
+                className="rounded-[14px] bg-[#FCE8E6] border border-[#BA1A1A]/30 px-4 py-3 text-xs font-medium text-[#93000A]"
+              >
                 {importError}
               </div>
             )}
           </Card>
 
           {preview ? (
-            <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-4 min-w-0">
               <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
                 <KpiCard label="Valid" value={formatNumber(preview.counts.valid)} />
-                <KpiCard label="Duplikat" value={formatNumber(preview.counts.duplicate)} variant={preview.counts.duplicate > 0 ? 'warning' : 'default'} />
+                <KpiCard
+                  label="Duplikat"
+                  value={formatNumber(preview.counts.duplicate)}
+                  variant={preview.counts.duplicate > 0 ? 'warning' : 'default'}
+                />
                 <KpiCard label="Konflik" value={formatNumber(preview.counts.conflict)} />
                 <KpiCard label="Tidak Valid" value={formatNumber(preview.counts.invalid)} />
-                <KpiCard label="Net Diterima" value={formatCurrency(preview.acceptedNetTotal)} variant="brand" />
+                <KpiCard
+                  label="Net Diterima"
+                  value={formatCurrency(preview.acceptedNetTotal)}
+                  variant="brand"
+                />
               </div>
 
               <div className="flex justify-end">
                 <Button
                   variant="primary"
                   size="md"
-                  disabled={preview.counts.valid === 0}
+                  disabled={preview.counts.valid === 0 || hasUncertainFiles}
                   loading={commitLoading}
                   loadingText="Menyimpan Batch..."
                   onClick={handleCommitBatch}
@@ -385,25 +571,37 @@ export default function OwnerMarketplaceImportPage() {
                 caption="Pratinjau baris impor marketplace"
                 columns={previewColumns}
                 data={preview.rows}
-                rowKey={(r) => `${r.rowNumber}-${r.platformOrderId || 'row'}`}
+                rowKey={(r) => `${r.fileName || 'file'}-${r.rowNumber}-${r.platformOrderId || 'row'}`}
               />
             </div>
           ) : (
             <EmptyState
               title="Belum Ada Pratinjau File"
-              description="Pilih satu atau beberapa file laporan (.csv atau .xlsx) lalu klik Pratinjau Data untuk memvalidasi kolom dan mendeteksi duplikat."
+              description="Pilih satu atau beberapa file laporan (.pdf, .xlsx, .xls, atau .csv) lalu klik Pratinjau Data untuk mendeteksi platform, memvalidasi kolom, dan mencegah duplikat lintas format."
             />
           )}
         </div>
       ) : activeTab === 'consolidated' ? (
         <div className="flex flex-col gap-5">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <KpiCard label="Total Penjualan Bruto" value={formatCurrency(consolidatedGross)} icon={<IconMarketplace size={18} />} />
+            <KpiCard
+              label="Total Penjualan Bruto"
+              value={formatCurrency(consolidatedGross)}
+              icon={<IconMarketplace size={18} />}
+            />
             <KpiCard label="Potongan & Komisi Platform" value={formatCurrency(consolidatedFee)} />
-            <KpiCard variant="brand" label="Total Pendapatan Bersih" value={formatCurrency(consolidatedNet)} />
+            <KpiCard
+              variant="brand"
+              label="Total Pendapatan Bersih"
+              value={formatCurrency(consolidatedNet)}
+            />
           </div>
           {batchesError ? (
-            <ErrorState title="Gagal Memuat Konsolidasi" description={batchesError} onRetry={loadBatches} />
+            <ErrorState
+              title="Gagal Memuat Konsolidasi"
+              description={batchesError}
+              onRetry={loadBatches}
+            />
           ) : (
             <DataTable
               caption="Laporan terkonsolidasi marketplace"
@@ -417,7 +615,11 @@ export default function OwnerMarketplaceImportPage() {
           )}
         </div>
       ) : batchesError ? (
-        <ErrorState title="Gagal Memuat Riwayat Impor" description={batchesError} onRetry={loadBatches} />
+        <ErrorState
+          title="Gagal Memuat Riwayat Impor"
+          description={batchesError}
+          onRetry={loadBatches}
+        />
       ) : (
         <DataTable
           caption="Riwayat batch impor marketplace"
