@@ -63,9 +63,11 @@ export default function CaraPesanPage() {
   }, []);
 
   const address = profile?.address || INITIAL_FIGMA_BUSINESS_PROFILE.address;
-  const hours = INITIAL_FIGMA_CARAPESAN_HOURS;
+  const hours = profile?.hours || INITIAL_FIGMA_CARAPESAN_HOURS;
   const whatsappDisplay =
     profile?.whatsappDisplay || INITIAL_FIGMA_BUSINESS_PROFILE.whatsappDisplay;
+  const whatsappUrl = profile?.whatsappUrl ?? null;
+  const isPlaceholder = profile ? profile.isPlaceholderData : true;
 
   return (
     <div className="flex flex-col gap-8">
@@ -175,7 +177,9 @@ export default function CaraPesanPage() {
         <Card variant="elevated" padding="lg" className="space-y-4">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <h2 className="text-xl font-semibold text-[#231821]">Alamat & Jam Operasional</h2>
-            <Badge tone="neutral">Placeholder Sementara</Badge>
+            <Badge tone={isPlaceholder ? 'neutral' : 'success'}>
+              {isPlaceholder ? 'Sebagian Menunggu Verifikasi' : 'Terverifikasi'}
+            </Badge>
           </div>
 
           <div className="space-y-3">
@@ -199,7 +203,18 @@ export default function CaraPesanPage() {
               <IconWhatsApp size={18} className="text-[#7D3578] mt-0.5 shrink-0" aria-hidden="true" />
               <div className="text-sm">
                 <p className="font-semibold text-[#231821]">WhatsApp Resmi</p>
-                <p className="text-[#50434D]">{whatsappDisplay}</p>
+                {whatsappUrl ? (
+                  <a
+                    href={whatsappUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[#7D3578] font-medium hover:underline"
+                  >
+                    {whatsappDisplay}
+                  </a>
+                ) : (
+                  <p className="text-[#50434D]">{whatsappDisplay}</p>
+                )}
               </div>
             </div>
           </div>

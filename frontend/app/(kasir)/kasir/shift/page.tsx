@@ -73,14 +73,20 @@ export default function CashierShiftPage() {
 
   const handleOpenShift = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (openingLoading) return;
     if (isDevPreview) {
       showToast('Mode pratinjau tidak membuka shift nyata di server.', 'warning');
+      return;
+    }
+    const parsedOpeningCash = Number(openingCash);
+    if (!Number.isFinite(parsedOpeningCash) || parsedOpeningCash < 0) {
+      showToast('Modal kas awal harus berupa angka 0 atau lebih.', 'error');
       return;
     }
     setOpeningLoading(true);
     try {
       await cashierAdapter.openShift(
-        Number(openingCash),
+        parsedOpeningCash,
         openNotes,
         session?.role === 'owner' ? 'owner_kasir' : 'kasir'
       );
@@ -96,14 +102,19 @@ export default function CashierShiftPage() {
 
   const handleCloseShift = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeShift) return;
+    if (!activeShift || closingLoading) return;
     if (isDevPreview) {
       showToast('Mode pratinjau tidak menutup shift nyata di server.', 'warning');
       return;
     }
+    const parsedActualCash = Number(actualCash);
+    if (actualCash.trim() === '' || !Number.isFinite(parsedActualCash) || parsedActualCash < 0) {
+      showToast('Kas fisik aktual wajib diisi dengan angka 0 atau lebih.', 'error');
+      return;
+    }
     setClosingLoading(true);
     try {
-      await cashierAdapter.closeShift(activeShift.id, Number(actualCash), closeNotes);
+      await cashierAdapter.closeShift(activeShift.id, parsedActualCash, closeNotes);
       showToast('Shift berhasil ditutup dan direkonsiliasi.', 'success');
       setCloseModal(false);
       await loadShiftData();
@@ -193,7 +204,15 @@ export default function CashierShiftPage() {
         </div>
         <div className="flex items-center gap-2.5">
           {!activeShift ? (
-            <Button variant="primary" size="md" onClick={() => setOpenModal(true)}>
+            <Button
+              variant="primary"
+              size="md"
+              onClick={() => {
+                setOpeningCash('200000');
+                setOpenNotes('');
+                setOpenModal(true);
+              }}
+            >
               Buka Shift
             </Button>
           ) : (

@@ -1,17 +1,17 @@
 import { createClient } from '@backend/supabase/client';
-import {
-  INITIAL_FIGMA_BUSINESS_PROFILE,
-  INITIAL_ORDER_CHANNELS,
-} from '../contracts/initialFigmaProfile';
+import { INITIAL_FIGMA_BUSINESS_PROFILE } from '../contracts/initialFigmaProfile';
 import type {
+  OrderChannelLink,
+  OrderPlatform,
   PublicBusinessProfile,
   PublicProduct,
   StockAvailabilityStatus,
 } from '../contracts';
 
-function resolveStockStatus(stock: number, minStock: number): StockAvailabilityStatus {
-  if (stock <= 0) return 'out';
-  if (stock <= minStock) return 'low';
+function normalizeStockStatus(rawStatus: unknown): StockAvailabilityStatus {
+  if (rawStatus === 'out' || rawStatus === 'low' || rawStatus === 'available') {
+    return rawStatus;
+  }
   return 'available';
 }
 
@@ -24,8 +24,59 @@ function resolveSafeImage(imageUrl: string | null | undefined, categoryName: str
     : '/images/cireng-rujak-original.jpg';
 }
 
+function cleanText(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function sanitizeChannelUrl(rawUrl: unknown): string | null {
+  const trimmed = cleanText(rawUrl);
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function buildWhatsappUrl(rawPhone: string): string | null {
+  const digits = rawPhone.replace(/\D/g, '');
+  if (digits.length < 9) return null;
+  // Known unverified seed numbers should display cleanly without claiming verified WA deep-link
+  if (digits === '081234567890') return null;
+  if (digits.startsWith('0')) return `https://wa.me/62${digits.slice(1)}`;
+  if (digits.startsWith('62')) return `https://wa.me/${digits}`;
+  return `https://wa.me/${digits}`;
+}
+
+function buildOrderChannels(row?: {
+  shopeefood_url?: unknown;
+  shopee_url?: unknown;
+  gofood_url?: unknown;
+  grabfood_url?: unknown;
+} | null): OrderChannelLink[] {
+  const entries: Array<{ platform: OrderPlatform; raw: unknown }> = [
+    { platform: 'ShopeeFood', raw: row?.shopeefood_url },
+    { platform: 'Shopee', raw: row?.shopee_url },
+    { platform: 'GoFood', raw: row?.gofood_url },
+    { platform: 'GrabFood', raw: row?.grabfood_url },
+  ];
+
+  return entries.map(({ platform, raw }) => {
+    const url = sanitizeChannelUrl(raw);
+    return {
+      platform,
+      label: platform,
+      url,
+      isAvailable: Boolean(url),
+    };
+  });
+}
+
 export const publicAdapter = {
-  // BACKEND REQUIRED: Requires anon-safe SELECT policy/view on active products & categories
   async getPublicProducts(): Promise<PublicProduct[]> {
     if (
       process.env.NODE_ENV === 'development' &&
@@ -37,10 +88,10 @@ export const publicAdapter = {
 
     const supabase = createClient();
     const { data, error } = await supabase
-      .from('products')
-      .select('id, name, selling_price, stock, min_stock, image_url, description, product_categories(name)')
-      .eq('is_active', true)
-      .order('name');
+      .from('v_public_catalog')
+      .select('id, name, category_name, selling_price, image_url, description, is_featured, featured_order, stock_status')
+      .order('featured_order', { ascending: true })
+      .order('name', { ascending: true });
 
     if (error) {
       throw new Error('Katalog produk publik belum dapat dimuat dari server.');
@@ -49,23 +100,20 @@ export const publicAdapter = {
     if (!data) return [];
 
     return data.map((row) => {
-      const catObj = Array.isArray(row.product_categories)
-        ? row.product_categories[0]
-        : row.product_categories;
-      const categoryName = catObj?.name || 'Siap Makan';
+      const categoryName = cleanText(row.category_name) || 'Siap Makan';
       return {
-        id: row.id,
-        name: row.name,
+        id: String(row.id),
+        name: String(row.name),
         category: categoryName,
-        price: Number(row.selling_price),
-        imageUrl: resolveSafeImage(row.image_url, categoryName),
-        stockStatus: resolveStockStatus(Number(row.stock ?? 0), Number(row.min_stock ?? 0)),
-        description: row.description || null,
+        price: Number(row.selling_price ?? 0),
+        imageUrl: resolveSafeImage(cleanText(row.image_url) || null, categoryName),
+        stockStatus: normalizeStockStatus(row.stock_status),
+        description: cleanText(row.description) || null,
+        isFeatured: Boolean(row.is_featured),
       };
     });
   },
 
-  // BACKEND REQUIRED: Requires anon-safe SELECT policy/view on business_profiles
   async getPublicBusinessProfile(): Promise<PublicBusinessProfile> {
     if (
       process.env.NODE_ENV === 'development' &&
@@ -77,8 +125,10 @@ export const publicAdapter = {
 
     const supabase = createClient();
     const { data, error } = await supabase
-      .from('business_profiles')
-      .select('name, tagline, address, phone')
+      .from('v_public_business_profile')
+      .select(
+        'name, tagline, address, phone, operational_hours, whatsapp_number, gofood_url, grabfood_url, shopeefood_url, shopee_url'
+      )
       .limit(1)
       .maybeSingle();
 
@@ -86,15 +136,32 @@ export const publicAdapter = {
       throw new Error('Profil usaha publik belum tersedia dari server.');
     }
 
+    const dbAddress = cleanText(data?.address);
+    const isSeedBandung = dbAddress.toLowerCase().includes('terusan buah batu');
+    const resolvedAddress =
+      dbAddress && !isSeedBandung ? dbAddress : INITIAL_FIGMA_BUSINESS_PROFILE.address;
+
+    const dbHours = cleanText(data?.operational_hours);
+    const resolvedHours = dbHours || INITIAL_FIGMA_BUSINESS_PROFILE.hours;
+
+    const dbWhatsapp = cleanText(data?.whatsapp_number);
+    const dbPhone = cleanText(data?.phone);
+    const rawContact =
+      dbWhatsapp || (dbPhone && dbPhone !== '0812-3456-7890' ? dbPhone : '');
+    const resolvedWhatsappDisplay =
+      rawContact || INITIAL_FIGMA_BUSINESS_PROFILE.whatsappDisplay;
+
+    const channels = buildOrderChannels(data);
+
     return {
-      name: data?.name || INITIAL_FIGMA_BUSINESS_PROFILE.name,
-      slogan: data?.tagline || INITIAL_FIGMA_BUSINESS_PROFILE.slogan,
-      address: data?.address || INITIAL_FIGMA_BUSINESS_PROFILE.address,
-      hours: INITIAL_FIGMA_BUSINESS_PROFILE.hours,
-      whatsappUrl: null,
-      whatsappDisplay: data?.phone || INITIAL_FIGMA_BUSINESS_PROFILE.whatsappDisplay,
-      isPlaceholderData: !data?.address || !data?.phone,
-      channels: INITIAL_ORDER_CHANNELS,
+      name: cleanText(data?.name) || INITIAL_FIGMA_BUSINESS_PROFILE.name,
+      slogan: cleanText(data?.tagline) || INITIAL_FIGMA_BUSINESS_PROFILE.slogan,
+      address: resolvedAddress,
+      hours: resolvedHours,
+      whatsappUrl: buildWhatsappUrl(resolvedWhatsappDisplay),
+      whatsappDisplay: resolvedWhatsappDisplay,
+      isPlaceholderData: !dbAddress || isSeedBandung || !dbHours || !rawContact,
+      channels,
     };
   },
 };

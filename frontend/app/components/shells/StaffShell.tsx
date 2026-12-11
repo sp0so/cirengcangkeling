@@ -12,6 +12,7 @@ import {
 import { useIsolatedSandboxPreview } from '../../lib/useIsolatedSandboxPreview';
 import { useSessionAndToast } from '../../lib/state/SessionContext';
 import { BrandLoader } from '../feedback/BrandLoader';
+import { PageTransitionSurface, useGlobalNavigation } from '../motion/GlobalNavigationProvider';
 import { ErrorState } from '../feedback/StateView';
 import { Button } from '../ui/Button';
 import { Dropdown } from '../ui/Dropdown';
@@ -65,6 +66,7 @@ export function StaffShell({ portalRole, children, sandbox = false }: StaffShell
   const router = useRouter();
   const searchParams = useSearchParams();
   const { session, isSessionLoading, logout, showToast } = useSessionAndToast();
+  const { isNavigating, beginNavigation, endNavigation } = useGlobalNavigation();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -86,32 +88,37 @@ export function StaffShell({ portalRole, children, sandbox = false }: StaffShell
     if (isDevPreview || isSessionLoading) return;
 
     if (!session) {
+      beginNavigation('Mengarahkan ke halaman login...');
       router.replace(`/login?next=${encodeURIComponent(pathname)}`);
       return;
     }
 
     if (portalRole === 'owner' && session.role !== 'owner') {
+      beginNavigation('Mengalihkan ke Portal Kasir...');
       router.replace('/kasir/pos');
     }
-  }, [isDevPreview, isSessionLoading, session, portalRole, pathname, router]);
+  }, [isDevPreview, isSessionLoading, session, portalRole, pathname, router, beginNavigation]);
 
   const handleLogout = async () => {
     if (isDevPreview) {
+      beginNavigation('Kembali ke halaman login...');
       router.push('/login');
       return;
     }
+    beginNavigation('Keluar dari sistem...');
     try {
       await logout();
       showToast('Anda telah keluar dari sistem.', 'info');
       router.replace('/login');
     } catch {
+      endNavigation();
       showToast('Gagal keluar dari sesi.', 'error');
     }
   };
 
   if (!isDevPreview) {
     if (isSessionLoading || !session) {
-      return <BrandLoader variant="page" label="Memverifikasi Sesi Staf..." />;
+      return isNavigating ? null : <BrandLoader variant="page" label="Memverifikasi Sesi Staf..." />;
     }
     if (!session.isActive) {
       return (
@@ -125,7 +132,7 @@ export function StaffShell({ portalRole, children, sandbox = false }: StaffShell
       );
     }
     if (portalRole === 'owner' && session.role !== 'owner') {
-      return <BrandLoader variant="page" label="Mengalihkan ke Portal Kasir..." />;
+      return isNavigating ? null : <BrandLoader variant="page" label="Mengalihkan ke Portal Kasir..." />;
     }
   }
 
@@ -325,7 +332,9 @@ export function StaffShell({ portalRole, children, sandbox = false }: StaffShell
 
         {/* Main Application Content */}
         <main id="main-content" className="min-w-0 flex-1 flex flex-col gap-5">
-          {children}
+          <PageTransitionSurface className="flex flex-col gap-5">
+            {children}
+          </PageTransitionSurface>
         </main>
       </div>
     </div>

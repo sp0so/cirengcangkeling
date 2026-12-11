@@ -12,12 +12,14 @@ import { ProductCardSkeleton } from '../components/feedback/Skeleton';
 import { EmptyState, ErrorState } from '../components/feedback/StateView';
 import { SplitTextReveal } from '../components/motion/SplitTextReveal';
 import { ScrollReveal } from '../components/motion/ScrollReveal';
+import { useGlobalNavigation } from '../components/motion/GlobalNavigationProvider';
 import { PublicProductCard } from '../features/public/ProductCard';
 import { OrderChannelDialog } from '../features/public/OrderChannelDialog';
 import { IconArrowUp, IconFlame, IconSnowflake, IconStore, IconUtensils } from '../components/Icons';
 
 export default function BerandaPage() {
   const router = useRouter();
+  const { beginNavigation } = useGlobalNavigation();
   const [products, setProducts] = useState<PublicProduct[]>([]);
   const [profile, setProfile] = useState<PublicBusinessProfile | null>(null);
   const [loading, setLoading] = useState(true);
@@ -27,16 +29,22 @@ export default function BerandaPage() {
 
   const runFetch = useCallback(async () => {
     try {
-      const [catalogRes, profileRes] = await Promise.all([
+      const [catalogResult, profileResult] = await Promise.allSettled([
         publicAdapter.getPublicProducts(),
         publicAdapter.getPublicBusinessProfile(),
       ]);
-      setProducts(
-        catalogRes
-          .filter((product) => product.isFeatured !== false)
-          .slice(0, 3)
-      );
-      setProfile(profileRes);
+
+      if (profileResult.status === 'fulfilled') {
+        setProfile(profileResult.value);
+      }
+
+      if (catalogResult.status === 'rejected') {
+        throw catalogResult.reason;
+      }
+
+      const catalogRes = catalogResult.value;
+      const featured = catalogRes.filter((product) => product.isFeatured === true);
+      setProducts((featured.length > 0 ? featured : catalogRes).slice(0, 3));
     } catch (err) {
       setError(
         err instanceof Error
@@ -204,7 +212,10 @@ export default function BerandaPage() {
             title="Belum ada produk pilihan"
             description="Produk aktif akan muncul di sini setelah ditambahkan oleh Owner."
             actionLabel="Buka Semua Menu"
-            onAction={() => router.push('/menu')}
+            onAction={() => {
+              beginNavigation('Membuka semua menu...');
+              router.push('/menu');
+            }}
           />
         ) : (
           <ScrollReveal

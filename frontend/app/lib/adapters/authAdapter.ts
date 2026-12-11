@@ -39,7 +39,7 @@ export const authAdapter = {
 
     const { data: profile, error: profileError } = await supabase
       .from('profiles')
-      .select('id, email, full_name, role, is_active')
+      .select('id, email, full_name, role, is_active, can_receive_stock, can_record_production')
       .eq('id', authData.user.id)
       .single();
 
@@ -66,10 +66,9 @@ export const authAdapter = {
       email: profile.email,
       role: actualRole,
       isActive: Boolean(profile.is_active),
-      // BACKEND REQUIRED: Read stock_receive & production_record once added to profiles/RLS
       permissions: {
-        stockReceive: actualRole === 'owner',
-        productionRecord: actualRole === 'owner',
+        stockReceive: actualRole === 'owner' || Boolean(profile.can_receive_stock),
+        productionRecord: actualRole === 'owner' || Boolean(profile.can_record_production),
       },
     };
   },
@@ -90,7 +89,7 @@ export const authAdapter = {
 
     const { data: profile, error } = await supabase
       .from('profiles')
-      .select('id, email, full_name, role, is_active')
+      .select('id, email, full_name, role, is_active, can_receive_stock, can_record_production')
       .eq('id', user.id)
       .single();
 
@@ -106,8 +105,8 @@ export const authAdapter = {
       role: actualRole,
       isActive: Boolean(profile.is_active),
       permissions: {
-        stockReceive: actualRole === 'owner',
-        productionRecord: actualRole === 'owner',
+        stockReceive: actualRole === 'owner' || Boolean(profile.can_receive_stock),
+        productionRecord: actualRole === 'owner' || Boolean(profile.can_record_production),
       },
     };
   },

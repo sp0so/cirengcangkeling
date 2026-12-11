@@ -1,13 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { createClient, order } = vi.hoisted(() => {
-  const order = vi.fn();
-  const eq = vi.fn(() => ({ order }));
-  const select = vi.fn(() => ({ eq }));
+const { createClient, from, select, orderSecond, maybeSingle } = vi.hoisted(() => {
+  const orderSecond = vi.fn();
+  const orderFirst = vi.fn(() => ({ order: orderSecond }));
+  const maybeSingle = vi.fn();
+  const limit = vi.fn(() => ({ maybeSingle }));
+  const select = vi.fn(() => ({ order: orderFirst, limit }));
   const from = vi.fn(() => ({ select }));
   const createClient = vi.fn(() => ({ from }));
 
-  return { createClient, order };
+  return { createClient, from, select, orderSecond, maybeSingle };
 });
 
 vi.mock('@backend/supabase/client', () => ({ createClient }));
@@ -18,7 +20,10 @@ describe('public adapter local development data mode', () => {
   beforeEach(() => {
     vi.stubEnv('NODE_ENV', 'development');
     vi.stubEnv('NEXT_PUBLIC_LOCAL_DATA_MODE', 'true');
-    order.mockReset();
+    orderSecond.mockReset();
+    maybeSingle.mockReset();
+    from.mockClear();
+    select.mockClear();
     createClient.mockClear();
   });
 
@@ -54,9 +59,55 @@ describe('public adapter local development data mode', () => {
     expect(createClient).not.toHaveBeenCalled();
   });
 
+  it('reads anon-safe v_public_catalog and v_public_business_profile when disabled or in production', async () => {
+    vi.stubEnv('NEXT_PUBLIC_LOCAL_DATA_MODE', 'false');
+    orderSecond.mockResolvedValue({
+      data: [
+        {
+          id: 'p1',
+          name: 'Cireng Rujak Original',
+          category_name: 'Siap Makan',
+          selling_price: 15000,
+          image_url: '/images/cireng-rujak-original.jpg',
+          description: null,
+          is_featured: true,
+          stock_status: 'available',
+        },
+      ],
+      error: null,
+    });
+    maybeSingle.mockResolvedValue({
+      data: {
+        name: 'Cireng Cangkeling',
+        tagline: 'Yang Kamu Ingin, Kita Adain!',
+        address: 'Jl. Terusan Buah Batu No. 45, Bandung, Jawa Barat',
+        phone: '0812-3456-7890',
+        operational_hours: 'Senin–Minggu, 09.00–21.00 WIB',
+        whatsapp_number: '0857-0138-8614',
+        shopeefood_url: 'https://shopee.co.id/cireng-cangkeling',
+        shopee_url: null,
+        gofood_url: 'https://gofood.co.id/cireng-cangkeling',
+        grabfood_url: '',
+      },
+      error: null,
+    });
+
+    const products = await publicAdapter.getPublicProducts();
+    const profile = await publicAdapter.getPublicBusinessProfile();
+
+    expect(from).toHaveBeenCalledWith('v_public_catalog');
+    expect(from).toHaveBeenCalledWith('v_public_business_profile');
+    expect(products).toHaveLength(1);
+    expect(products[0].isFeatured).toBe(true);
+    expect(profile.address).not.toContain('Buah Batu');
+    expect(profile.whatsappUrl).toBe('https://wa.me/6285701388614');
+    expect(profile.channels.find((c) => c.platform === 'ShopeeFood')?.isAvailable).toBe(true);
+    expect(profile.channels.find((c) => c.platform === 'Shopee')?.isAvailable).toBe(false);
+  });
+
   it('does not replace a failed backend response with local fixtures when disabled', async () => {
     vi.stubEnv('NEXT_PUBLIC_LOCAL_DATA_MODE', 'false');
-    order.mockResolvedValue({ data: null, error: new Error('read denied') });
+    orderSecond.mockResolvedValue({ data: null, error: new Error('read denied') });
 
     await expect(publicAdapter.getPublicProducts()).rejects.toThrow(
       'Katalog produk publik belum dapat dimuat dari server.'
@@ -66,7 +117,7 @@ describe('public adapter local development data mode', () => {
 
   it('keeps production backend failures visible when the local flag is true', async () => {
     vi.stubEnv('NODE_ENV', 'production');
-    order.mockResolvedValue({ data: null, error: new Error('read denied') });
+    orderSecond.mockResolvedValue({ data: null, error: new Error('read denied') });
 
     await expect(publicAdapter.getPublicProducts()).rejects.toThrow(
       'Katalog produk publik belum dapat dimuat dari server.'

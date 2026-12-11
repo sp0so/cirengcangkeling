@@ -45,12 +45,20 @@ function MenuProdukContent() {
     await Promise.resolve();
 
     try {
-      const [catalogRes, profileRes] = await Promise.all([
+      const [catalogResult, profileResult] = await Promise.allSettled([
         publicAdapter.getPublicProducts(),
         publicAdapter.getPublicBusinessProfile(),
       ]);
-      setProducts(catalogRes);
-      setProfile(profileRes);
+
+      if (profileResult.status === 'fulfilled') {
+        setProfile(profileResult.value);
+      }
+
+      if (catalogResult.status === 'rejected') {
+        throw catalogResult.reason;
+      }
+
+      setProducts(catalogResult.value);
     } catch (err) {
       setError(
         err instanceof Error

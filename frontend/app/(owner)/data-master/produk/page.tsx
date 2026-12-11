@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Image from 'next/image';
+import { createClient } from '@backend/supabase/client';
 import { ownerAdapter } from '../../../lib/adapters/ownerAdapter';
 import type { ProductDTO, RawMaterialDTO } from '../../../lib/contracts';
 import { upsertSandboxProduct } from '../../../lib/devSandbox';
@@ -58,6 +59,8 @@ export default function OwnerProductsPage() {
   const [minStock, setMinStock] = useState('10');
   const [imageUrl, setImageUrl] = useState('/images/cireng-rujak-original.jpg');
   const [isActive, setIsActive] = useState(true);
+  const [isFeatured, setIsFeatured] = useState(false);
+  const [uploadingImage, setUploadingImage] = useState(false);
   const [showRecipeSection, setShowRecipeSection] = useState(false);
   const [recipeRows, setRecipeRows] = useState<Array<{ rawMaterialId: string; quantity: string }>>(
     []
@@ -138,6 +141,7 @@ export default function OwnerProductsPage() {
     setMinStock('10');
     setImageUrl('/images/cireng-rujak-original.jpg');
     setIsActive(true);
+    setIsFeatured(false);
     setShowRecipeSection(false);
     setRecipeRows([]);
     setFormError(null);
@@ -155,14 +159,70 @@ export default function OwnerProductsPage() {
     setMinStock(String(product.minStock));
     setImageUrl(product.imageUrl);
     setIsActive(product.isActive);
+    setIsFeatured(Boolean(product.isFeatured));
     setShowRecipeSection(false);
     setRecipeRows([]);
     setFormError(null);
     setModalOpen(true);
   };
 
+  const handleUploadImageFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.currentTarget.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setFormError('Pilih file gambar (JPG, PNG, atau WebP).');
+      event.currentTarget.value = '';
+      return;
+    }
+    if (file.size > 3 * 1024 * 1024) {
+      setFormError('Ukuran foto maksimal 3 MB.');
+      event.currentTarget.value = '';
+      return;
+    }
+
+    if (isDevPreview) {
+      const previewUrl = URL.createObjectURL(file);
+      imageObjectUrls.current.push(previewUrl);
+      setImageUrl(previewUrl);
+      setFormError(null);
+      return;
+    }
+
+    setUploadingImage(true);
+    setFormError(null);
+    try {
+      const supabase = createClient();
+      const ext = file.name.split('.').pop()?.toLowerCase() || 'jpg';
+      const safeSku = (sku || 'product').toLowerCase().replace(/[^a-z0-9_-]/g, '');
+      const objectPath = `products/${safeSku}-${Date.now()}.${ext}`;
+      const { error: uploadError } = await supabase.storage
+        .from('public-assets')
+        .upload(objectPath, file, { upsert: true, contentType: file.type });
+
+      if (uploadError) {
+        throw new Error(uploadError.message);
+      }
+
+      const { data: urlData } = supabase.storage.from('public-assets').getPublicUrl(objectPath);
+      if (urlData?.publicUrl) {
+        setImageUrl(urlData.publicUrl);
+        showToast('Foto produk berhasil diunggah.', 'success');
+      }
+    } catch (err) {
+      setFormError(
+        err instanceof Error
+          ? `Gagal mengunggah foto: ${err.message}`
+          : 'Gagal mengunggah foto produk ke penyimpanan.'
+      );
+    } finally {
+      setUploadingImage(false);
+      event.currentTarget.value = '';
+    }
+  };
+
   const handleSaveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving || uploadingImage) return;
     setFormError(null);
 
     if (showRecipeSection && recipeRows.length > 0) {
@@ -216,6 +276,7 @@ export default function OwnerProductsPage() {
         minStock: numericMinStock,
         imageUrl,
         isActive,
+        isFeatured,
         hasRecipe: editing?.hasRecipe ?? false,
       };
 
@@ -237,6 +298,7 @@ export default function OwnerProductsPage() {
         minStock: Number(minStock),
         imageUrl,
         isActive,
+        isFeatured,
       });
       showToast(
         editing ? 'Produk berhasil diperbarui.' : 'Produk baru berhasil ditambahkan.',
@@ -493,15 +555,9 @@ export default function OwnerProductsPage() {
             <Select
               label="Kategori"
               value={categoryId}
+              placeholder={categories.length === 0 ? 'Belum ada kategori (opsional)' : 'Pilih kategori'}
               onChange={(e) => setCategoryId(e.target.value)}
-              options={
-                categories.length > 0
-                  ? categories.map((c) => ({ value: c.id, label: c.name }))
-                  : [
-                      { value: 'cat-siap-makan', label: 'Siap Makan' },
-                      { value: 'cat-frozen', label: 'Frozen' },
-                    ]
-              }
+              options={categories.map((c) => ({ value: c.id, label: c.name }))}
             />
             <Input
               label="Harga Jual (Rp)"
@@ -541,60 +597,61 @@ export default function OwnerProductsPage() {
             )}
             <Select
               label="Gambar Produk (Aset Lokal)"
-              value={imageUrl}
-              onChange={(e) => setImageUrl(e.target.value)}
+              value={IMAGE_PRESETS.some((p) => p.value === imageUrl) ? imageUrl : ''}
+              placeholder="Foto unggahan kustom"
+              onChange={(e) => {
+                if (e.target.value) setImageUrl(e.target.value);
+              }}
               options={IMAGE_PRESETS}
             />
           </div>
 
-          {isDevPreview && (
-            <div className="flex flex-col gap-3 rounded-[16px] border border-dashed border-[#DFC8DD] p-4">
-              <label className="flex flex-col gap-1.5 text-sm font-semibold text-[#231821]">
-                Unggah foto untuk pratinjau lokal
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={(event) => {
-                    const file = event.currentTarget.files?.[0];
-                    if (!file) return;
-                    if (!file.type.startsWith('image/')) {
-                      setFormError('Pilih file gambar untuk pratinjau.');
-                      event.currentTarget.value = '';
-                      return;
-                    }
-                    const previewUrl = URL.createObjectURL(file);
-                    imageObjectUrls.current.push(previewUrl);
-                    setImageUrl(previewUrl);
-                    setFormError(null);
-                  }}
-                  className="cc-focus-ring min-h-11 rounded-[12px] border border-[#DFC8DD] bg-white px-3 py-2 text-sm"
-                />
-              </label>
-              <div className="relative h-36 w-48 overflow-hidden rounded-[12px] bg-[#F6ECF5]">
-                <Image
-                  src={imageUrl}
-                  alt={`Pratinjau foto ${name || 'produk'}`}
-                  fill
-                  sizes="192px"
-                  unoptimized
-                  className="object-cover"
-                />
-              </div>
-              <p className="text-xs text-[#6B5A68]">
-                Foto unggahan hanya dipakai sebagai pratinjau di tab ini; tidak dikirim ke storage.
-              </p>
+          <div className="flex flex-col sm:flex-row sm:items-center gap-4 rounded-[16px] border border-dashed border-[#DFC8DD] p-3.5">
+            <div className="relative h-20 w-24 shrink-0 overflow-hidden rounded-[12px] bg-[#F6ECF5] border border-[#EAD7E8]">
+              <Image
+                src={imageUrl || '/images/cireng-rujak-original.jpg'}
+                alt={`Pratinjau foto ${name || 'produk'}`}
+                fill
+                sizes="96px"
+                unoptimized
+                className="object-cover"
+              />
             </div>
-          )}
+            <label className="flex-1 flex flex-col gap-1 text-xs font-semibold text-[#231821]">
+              <span>{isDevPreview ? 'Unggah foto untuk pratinjau lokal' : 'Atau Unggah Foto Baru (Maks. 3 MB)'}</span>
+              <input
+                type="file"
+                accept="image/*"
+                disabled={uploadingImage}
+                onChange={handleUploadImageFile}
+                className="cc-focus-ring block w-full text-xs text-[#6B5A68] file:mr-3 file:py-2 file:px-3.5 file:rounded-[10px] file:border file:border-[#DFC8DD] file:text-xs file:font-semibold file:bg-[#FAF5FA] file:text-[#572154] hover:file:bg-[#F6ECF5] cursor-pointer"
+              />
+              {uploadingImage && (
+                <span className="text-[11px] font-medium text-[#7D3578]">Mengunggah foto produk...</span>
+              )}
+            </label>
+          </div>
 
-          <label className="inline-flex items-center gap-2.5 text-sm font-medium text-[#231821] cursor-pointer">
-            <input
-              type="checkbox"
-              checked={isActive}
-              onChange={(e) => setIsActive(e.target.checked)}
-              className="w-4 h-4 accent-[#572154]"
-            />
-            Produk aktif dan tampil pada POS & katalog
-          </label>
+          <div className="flex flex-wrap gap-5">
+            <label className="inline-flex items-center gap-2.5 text-sm font-medium text-[#231821] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={isActive}
+                onChange={(e) => setIsActive(e.target.checked)}
+                className="w-4 h-4 accent-[#572154]"
+              />
+              Produk aktif dan tampil pada POS & katalog
+            </label>
+            <label className="inline-flex items-center gap-2.5 text-sm font-medium text-[#231821] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={isFeatured}
+                onChange={(e) => setIsFeatured(e.target.checked)}
+                className="w-4 h-4 accent-[#572154]"
+              />
+              Tampilkan di Produk Pilihan Beranda
+            </label>
+          </div>
 
           {/* Optional Collapsible Recipe Editor */}
           <div className="rounded-[18px] bg-[#FAF5FA] border border-[#EAD7E8] p-4 flex flex-col gap-3">
@@ -604,7 +661,7 @@ export default function OwnerProductsPage() {
                   Resep Standar (Opsional)
                 </p>
                 <p className="text-xs text-[#6B5A68]">
-                  Isi jika produk diproduksi dengan komposisi bahan baku baku tetap.
+                  Isi jika produk diproduksi dengan komposisi bahan baku tetap.
                 </p>
               </div>
               <Button

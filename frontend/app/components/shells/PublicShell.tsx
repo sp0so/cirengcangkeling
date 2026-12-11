@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { usePathname } from 'next/navigation';
@@ -8,6 +8,9 @@ import { AnimatePresence, motion } from 'motion/react';
 import { Button, IconButton } from '../ui/Button';
 import { IconClose, IconLock, IconShoppingBag } from '../Icons';
 import { motionTokens } from '../../lib/motion';
+import { PageTransitionSurface } from '../motion/GlobalNavigationProvider';
+import { publicAdapter } from '../../lib/adapters/publicAdapter';
+import type { PublicBusinessProfile } from '../../lib/contracts';
 import { INITIAL_FIGMA_BUSINESS_PROFILE } from '../../lib/contracts/initialFigmaProfile';
 
 const NAV_LINKS = [
@@ -33,6 +36,28 @@ export function PublicShell({
 }: PublicShellProps) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [liveProfile, setLiveProfile] = useState<PublicBusinessProfile | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    publicAdapter
+      .getPublicBusinessProfile()
+      .then((res) => {
+        if (active) setLiveProfile(res);
+      })
+      .catch(() => {
+        // Fallback silently to initial defaults if profile view is unreachable
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const displayName = liveProfile?.name || businessName;
+  const displaySlogan = liveProfile?.slogan || slogan;
+  const displayAddress = liveProfile?.address || address;
+  const displayHours = liveProfile?.hours || hours;
+  const isPlaceholderData = liveProfile ? liveProfile.isPlaceholderData : true;
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FAF5FA] text-[#231821]">
@@ -52,10 +77,10 @@ export function PublicShell({
             </div>
             <div className="min-w-0">
               <span className="block text-base font-semibold leading-6 text-[#231821] truncate">
-                {businessName}
+                {displayName}
               </span>
               <span className="block text-xs leading-[18px] text-[#50434D] truncate">
-                {slogan}
+                {displaySlogan}
               </span>
             </div>
           </Link>
@@ -193,7 +218,11 @@ export function PublicShell({
         </AnimatePresence>
 
         {/* Page Content */}
-        <main className="flex-1 flex flex-col gap-10">{children}</main>
+        <main className="flex-1 flex flex-col gap-10">
+          <PageTransitionSurface className="flex flex-col gap-10">
+            {children}
+          </PageTransitionSurface>
+        </main>
 
         {/* Shared Rounded Dark Purple Footer */}
         <footer className="rounded-[24px] bg-brand-gradient text-[#FEFEFE] p-6 sm:p-8 shadow-[0_12px_28px_rgba(87,33,84,0.18)]">
@@ -210,8 +239,8 @@ export function PublicShell({
                   />
                 </div>
                 <div>
-                  <p className="text-base font-semibold text-[#FEFEFE]">{businessName}</p>
-                  <p className="text-xs text-[#E9CFE7]">{slogan}</p>
+                  <p className="text-base font-semibold text-[#FEFEFE]">{displayName}</p>
+                  <p className="text-xs text-[#E9CFE7]">{displaySlogan}</p>
                 </div>
               </div>
               <p className="text-xs leading-relaxed text-[#F6ECF5] max-w-sm">
@@ -244,14 +273,14 @@ export function PublicShell({
               <p className="text-xs font-medium text-[#FEFEFE]">
                 ShopeeFood, Shopee, GoFood, GrabFood
               </p>
-              <p className="text-xs text-[#E9CFE7]">Alamat: {address}</p>
-              <p className="text-xs text-[#E9CFE7]">Jam Operasional: {hours}</p>
+              <p className="text-xs text-[#E9CFE7]">Alamat: {displayAddress}</p>
+              <p className="text-xs text-[#E9CFE7]">Jam Operasional: {displayHours}</p>
             </div>
           </div>
 
           <div className="pt-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs text-[#E9CFE7]">
-            <p>© 2026 Cireng Cangkeling. Seluruh hak cipta dilindungi.</p>
-            <p>Informasi outlet bersifat placeholder sementara</p>
+            <p>© 2026 {displayName}. Seluruh hak cipta dilindungi.</p>
+            {isPlaceholderData && <p>Sebagian informasi kontak/alamat menunggu verifikasi Owner</p>}
           </div>
         </footer>
       </div>

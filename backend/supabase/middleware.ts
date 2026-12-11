@@ -15,9 +15,7 @@ const PROTECTED_PREFIXES = [
 
 const OWNER_ONLY_PREFIXES = [
   "/dashboard",
-  "/data-master/bahan-baku",
-  "/data-master/supplier",
-  "/data-master/resep",
+  "/data-master",
   "/operasional",
   "/penjualan",
   "/marketplace",
@@ -80,7 +78,7 @@ export async function updateSession(request: NextRequest) {
 
     if (!profile || !profile.is_active || profile.role !== "owner") {
       const kasirUrl = request.nextUrl.clone();
-      kasirUrl.pathname = "/kasir/dashboard";
+      kasirUrl.pathname = "/kasir/pos";
       return NextResponse.redirect(kasirUrl);
     }
   }
