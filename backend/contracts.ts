@@ -18,7 +18,7 @@ import type {
   TransactionDTO,
   UserPermissions,
   UserSession,
-} from '../contracts';
+} from '@/app/lib/contracts';
 
 /**
  * Typed Service Adapter Boundaries (Frontend-Ready Integration Layer).

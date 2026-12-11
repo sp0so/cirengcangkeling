@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { publicAdapter } from '../../lib/adapters/publicAdapter';
+import { publicService } from '@backend/services/publicService';
 import {
   INITIAL_FIGMA_BUSINESS_PROFILE,
   INITIAL_FIGMA_CARAPESAN_HOURS,
@@ -53,7 +53,7 @@ export default function CaraPesanPage() {
   const [profile, setProfile] = useState<PublicBusinessProfile | null>(null);
 
   useEffect(() => {
-    publicAdapter
+    publicService
       .getPublicBusinessProfile()
       .then((res) => setProfile(res))
       .catch(() => {

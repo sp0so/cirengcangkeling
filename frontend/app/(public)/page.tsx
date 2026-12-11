@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
-import { publicAdapter } from '../lib/adapters/publicAdapter';
+import { publicService } from '@backend/services/publicService';
 import type { PublicBusinessProfile, PublicProduct } from '../lib/contracts';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
@@ -30,8 +30,8 @@ export default function BerandaPage() {
   const runFetch = useCallback(async () => {
     try {
       const [catalogResult, profileResult] = await Promise.allSettled([
-        publicAdapter.getPublicProducts(),
-        publicAdapter.getPublicBusinessProfile(),
+        publicService.getPublicProducts(),
+        publicService.getPublicBusinessProfile(),
       ]);
 
       if (profileResult.status === 'fulfilled') {

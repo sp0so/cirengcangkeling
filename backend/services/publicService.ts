@@ -1,27 +1,18 @@
 import { createClient } from '@backend/supabase/client';
-import { INITIAL_FIGMA_BUSINESS_PROFILE } from '../contracts/initialFigmaProfile';
+import { INITIAL_FIGMA_BUSINESS_PROFILE } from '@/app/lib/contracts/initialFigmaProfile';
 import type {
   OrderChannelLink,
   OrderPlatform,
   PublicBusinessProfile,
   PublicProduct,
   StockAvailabilityStatus,
-} from '../contracts';
+} from '@/app/lib/contracts';
 
-function normalizeStockStatus(rawStatus: unknown): StockAvailabilityStatus {
+function resolveStockStatus(rawStatus: unknown): StockAvailabilityStatus {
   if (rawStatus === 'out' || rawStatus === 'low' || rawStatus === 'available') {
     return rawStatus;
   }
   return 'available';
-}
-
-function resolveSafeImage(imageUrl: string | null | undefined, categoryName: string): string {
-  if (imageUrl && (imageUrl.startsWith('/images/') || imageUrl.startsWith('https://'))) {
-    return imageUrl;
-  }
-  return categoryName.toLowerCase().includes('frozen')
-    ? '/images/cireng-rujak-frozen.jpg'
-    : '/images/cireng-rujak-original.jpg';
 }
 
 function cleanText(value: unknown): string {
@@ -42,14 +33,12 @@ function sanitizeChannelUrl(rawUrl: unknown): string | null {
   }
 }
 
-function buildWhatsappUrl(rawPhone: string): string | null {
-  const digits = rawPhone.replace(/\D/g, '');
+function buildWhatsappUrl(phoneOrWa: string): string | null {
+  const digits = phoneOrWa.replace(/\D+/g, '');
   if (digits.length < 9) return null;
-  // Known unverified seed numbers should display cleanly without claiming verified WA deep-link
   if (digits === '081234567890') return null;
-  if (digits.startsWith('0')) return `https://wa.me/62${digits.slice(1)}`;
-  if (digits.startsWith('62')) return `https://wa.me/${digits}`;
-  return `https://wa.me/${digits}`;
+  const normalized = digits.startsWith('0') ? `62${digits.slice(1)}` : digits;
+  return `https://wa.me/${normalized}`;
 }
 
 function buildOrderChannels(row?: {
@@ -76,20 +65,29 @@ function buildOrderChannels(row?: {
   });
 }
 
-export const publicAdapter = {
+function resolveSafeImage(imageUrl: string | null | undefined, categoryName: string): string {
+  if (imageUrl && (imageUrl.startsWith('/images/') || imageUrl.startsWith('https://'))) {
+    return imageUrl;
+  }
+  return categoryName.toLowerCase().includes('frozen')
+    ? '/images/cireng-rujak-frozen.jpg'
+    : '/images/cireng-rujak-original.jpg';
+}
+
+export const publicService = {
   async getPublicProducts(): Promise<PublicProduct[]> {
     if (
       process.env.NODE_ENV === 'development' &&
       process.env.NEXT_PUBLIC_LOCAL_DATA_MODE === 'true'
     ) {
-      const { getDevPublicProductsFixture } = await import('../fixtures/devFixtures');
+      const { getDevPublicProductsFixture } = await import('@/app/lib/fixtures/devFixtures');
       return getDevPublicProductsFixture();
     }
 
     const supabase = createClient();
     const { data, error } = await supabase
       .from('v_public_catalog')
-      .select('id, name, category_name, selling_price, image_url, description, is_featured, featured_order, stock_status')
+      .select('id, name, category_name, selling_price, image_url, stock_status, description, is_featured, featured_order')
       .order('featured_order', { ascending: true })
       .order('name', { ascending: true });
 
@@ -107,7 +105,7 @@ export const publicAdapter = {
         category: categoryName,
         price: Number(row.selling_price ?? 0),
         imageUrl: resolveSafeImage(cleanText(row.image_url) || null, categoryName),
-        stockStatus: normalizeStockStatus(row.stock_status),
+        stockStatus: resolveStockStatus(row.stock_status),
         description: cleanText(row.description) || null,
         isFeatured: Boolean(row.is_featured),
       };
@@ -119,16 +117,14 @@ export const publicAdapter = {
       process.env.NODE_ENV === 'development' &&
       process.env.NEXT_PUBLIC_LOCAL_DATA_MODE === 'true'
     ) {
-      const { getDevPublicProfileFixture } = await import('../fixtures/devFixtures');
+      const { getDevPublicProfileFixture } = await import('@/app/lib/fixtures/devFixtures');
       return getDevPublicProfileFixture();
     }
 
     const supabase = createClient();
     const { data, error } = await supabase
       .from('v_public_business_profile')
-      .select(
-        'name, tagline, address, phone, operational_hours, whatsapp_number, gofood_url, grabfood_url, shopeefood_url, shopee_url'
-      )
+      .select('name, tagline, address, phone, operational_hours, whatsapp_number, gofood_url, grabfood_url, shopeefood_url, shopee_url')
       .limit(1)
       .maybeSingle();
 
@@ -151,8 +147,6 @@ export const publicAdapter = {
     const resolvedWhatsappDisplay =
       rawContact || INITIAL_FIGMA_BUSINESS_PROFILE.whatsappDisplay;
 
-    const channels = buildOrderChannels(data);
-
     return {
       name: cleanText(data?.name) || INITIAL_FIGMA_BUSINESS_PROFILE.name,
       slogan: cleanText(data?.tagline) || INITIAL_FIGMA_BUSINESS_PROFILE.slogan,
@@ -161,7 +155,7 @@ export const publicAdapter = {
       whatsappUrl: buildWhatsappUrl(resolvedWhatsappDisplay),
       whatsappDisplay: resolvedWhatsappDisplay,
       isPlaceholderData: !dbAddress || isSeedBandung || !dbHours || !rawContact,
-      channels,
+      channels: buildOrderChannels(data),
     };
   },
 };

@@ -1,7 +1,7 @@
 import { createClient } from '@backend/supabase/client';
 import type { MarketplaceOrderRecord } from '@backend/core/marketplaceParser';
-import { formatSequentialCode } from '../calculations';
-import { INITIAL_FIGMA_BUSINESS_PROFILE } from '../contracts/initialFigmaProfile';
+import { formatSequentialCode } from '@/app/lib/calculations';
+import { INITIAL_FIGMA_BUSINESS_PROFILE } from '@/app/lib/contracts/initialFigmaProfile';
 import type {
   BusinessProfileSettingsDTO,
   ExpenseDTO,
@@ -24,7 +24,7 @@ import type {
   StockMovementDTO,
   UserPermissions,
   UserSession,
-} from '../contracts';
+} from '@/app/lib/contracts';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -58,7 +58,7 @@ function toLocalIsoDate(date: Date): string {
   return `${yyyy}-${mm}-${dd}`;
 }
 
-export const ownerAdapter = {
+export const ownerService = {
   async getDashboardOverview(): Promise<OwnerDashboardDTO> {
     const supabase = createClient();
     const today = new Date();
@@ -423,8 +423,8 @@ export const ownerAdapter = {
         },
       ],
       p_supplier_id: supplierId,
-      p_purchase_date: input.purchaseDate,
-      p_payment_status: input.paymentStatus,
+      p_purchase_date: input.purchaseDate || null,
+      p_payment_status: input.paymentStatus || 'paid',
       p_paid_amount: null,
       p_payment_method: input.paymentStatus === 'paid' ? input.paymentMethod ?? 'cash' : 'transfer',
       p_invoice_number: null,
@@ -433,7 +433,7 @@ export const ownerAdapter = {
     });
 
     if (error) {
-      throw new Error(error.message || 'Gagal mencatat pembelian stok.');
+      throw new Error(error.message || 'Gagal mencatat penerimaan pembelian.');
     }
 
     const purchaseId =
@@ -499,7 +499,7 @@ export const ownerAdapter = {
       .single();
 
     if (itemError || !item) {
-      throw new Error('Item target penyesuaian tidak ditemukan.');
+      throw new Error('Item target penyesuaian stok tidak ditemukan.');
     }
 
     const systemStock = Number(item.stock ?? 0);
@@ -525,7 +525,7 @@ export const ownerAdapter = {
       if (headerError?.code === '23505') {
         throw new Error('Penyesuaian stok dengan kunci transaksi ini sudah tercatat sebelumnya.');
       }
-      throw new Error(headerError?.message || 'Gagal membuat catatan penyesuaian stok.');
+      throw new Error(headerError?.message || 'Gagal membuat header penyesuaian stok.');
     }
 
     const { error: detailError } = await supabase.from('stock_adjustment_details').insert({
@@ -542,7 +542,7 @@ export const ownerAdapter = {
 
     if (detailError) {
       await supabase.from('stock_adjustments').delete().eq('id', header.id);
-      throw new Error(detailError.message || 'Gagal memperbarui saldo stok.');
+      throw new Error(detailError.message || 'Gagal menyimpan detail penyesuaian stok.');
     }
 
     return { movementId: String(header.id) };
@@ -920,20 +920,21 @@ export const ownerAdapter = {
       throw new Error('Nama lengkap, email valid, dan kata sandi minimal 8 karakter wajib diisi.');
     }
 
-    const response = await fetch('/api/staff/cashiers', {
+    const res = await fetch('/api/staff', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(input),
     });
-    const payload = (await response.json().catch(() => null)) as {
-      user?: UserSession;
-      error?: { message?: string };
-    } | null;
 
-    if (!response.ok || !payload?.user) {
+    const payload = (await res.json().catch(() => null)) as
+      | (UserSession & { error?: { message?: string } })
+      | null;
+
+    if (!res.ok || !payload?.id) {
       throw new Error(payload?.error?.message || 'Gagal membuat akun kasir.');
     }
-    return payload.user;
+
+    return payload;
   },
 
   async updateCashierPermissions(
@@ -945,19 +946,20 @@ export const ownerAdapter = {
       throw new Error('Parameter akun dan izin kasir tidak valid.');
     }
 
-    const response = await fetch(`/api/staff/cashiers/${encodeURIComponent(userId)}`, {
+    const res = await fetch(`/api/staff/${encodeURIComponent(userId)}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ permissions, isActive }),
+      body: JSON.stringify({ isActive, permissions }),
     });
-    const payload = (await response.json().catch(() => null)) as {
-      user?: UserSession;
-      error?: { message?: string };
-    } | null;
 
-    if (!response.ok || !payload?.user) {
+    const payload = (await res.json().catch(() => null)) as
+      | (UserSession & { error?: { message?: string } })
+      | null;
+
+    if (!res.ok || !payload?.id) {
       throw new Error(payload?.error?.message || 'Gagal memperbarui izin kasir.');
     }
-    return payload.user;
+
+    return payload;
   },
 };

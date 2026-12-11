@@ -1,5 +1,5 @@
 import { createClient } from '@backend/supabase/client';
-import type { ApiError, AppRole, UserSession } from '../contracts';
+import type { ApiError, AppRole, UserSession } from '@/app/lib/contracts';
 
 function makeAuthError(code: ApiError['code'], message: string): ApiError & Error {
   const err = new Error(message) as ApiError & Error;
@@ -7,7 +7,7 @@ function makeAuthError(code: ApiError['code'], message: string): ApiError & Erro
   return err;
 }
 
-export const authAdapter = {
+export const authService = {
   async loginWithRole(
     roleSelected: AppRole,
     email: string,

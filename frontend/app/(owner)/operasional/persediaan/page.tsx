@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useIsolatedSandboxPreview } from '../../../lib/useIsolatedSandboxPreview';
-import { ownerAdapter } from '../../../lib/adapters/ownerAdapter';
+import { ownerService } from '@backend/services/ownerService';
 import type {
   ProductDTO,
   RawMaterialDTO,
@@ -102,9 +102,9 @@ export default function OwnerInventoryPage() {
 
     try {
       const [mats, prods, mvs] = await Promise.all([
-        ownerAdapter.listRawMaterials(),
-        ownerAdapter.listProducts(),
-        ownerAdapter.listStockMovements({ page: 1, pageSize: 30 }),
+        ownerService.listRawMaterials(),
+        ownerService.listProducts(),
+        ownerService.listStockMovements({ page: 1, pageSize: 30 }),
       ]);
       setMaterials(mats);
       setProducts(prods);
@@ -188,7 +188,7 @@ export default function OwnerInventoryPage() {
 
     setPurLoading(true);
     try {
-      await ownerAdapter.receivePurchase({
+      await ownerService.receivePurchase({
         itemType: purItemType,
         itemId: purItemId,
         quantity: Number(purQty),
@@ -226,7 +226,7 @@ export default function OwnerInventoryPage() {
 
     setProdLoading(true);
     try {
-      const res = await ownerAdapter.executeProduction({
+      const res = await ownerService.executeProduction({
         productId: prodProductId,
         actualOutput: Number(prodActualOutput),
         materials: prodMaterials.map((m) => ({
@@ -274,7 +274,7 @@ export default function OwnerInventoryPage() {
 
     setAdjLoading(true);
     try {
-      await ownerAdapter.adjustStock({
+      await ownerService.adjustStock({
         itemType: adjItemType,
         itemId: adjItemId,
         delta: Number(adjDelta),

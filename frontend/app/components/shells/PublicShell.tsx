@@ -9,7 +9,7 @@ import { Button, IconButton } from '../ui/Button';
 import { IconClose, IconLock, IconShoppingBag } from '../Icons';
 import { motionTokens } from '../../lib/motion';
 import { PageTransitionSurface } from '../motion/GlobalNavigationProvider';
-import { publicAdapter } from '../../lib/adapters/publicAdapter';
+import { publicService } from '@backend/services/publicService';
 import type { PublicBusinessProfile } from '../../lib/contracts';
 import { INITIAL_FIGMA_BUSINESS_PROFILE } from '../../lib/contracts/initialFigmaProfile';
 
@@ -40,7 +40,7 @@ export function PublicShell({
 
   useEffect(() => {
     let active = true;
-    publicAdapter
+    publicService
       .getPublicBusinessProfile()
       .then((res) => {
         if (active) setLiveProfile(res);

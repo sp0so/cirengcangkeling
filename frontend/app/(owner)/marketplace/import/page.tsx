@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { useIsolatedSandboxPreview } from '../../../lib/useIsolatedSandboxPreview';
-import { ownerAdapter } from '../../../lib/adapters/ownerAdapter';
+import { ownerService } from '@backend/services/ownerService';
 import type {
   ImportColumnMapping,
   ImportPreviewResult,
@@ -54,7 +54,7 @@ export default function OwnerMarketplaceImportPage() {
     }
 
     try {
-      const data = await ownerAdapter.listMarketplaceBatches();
+      const data = await ownerService.listMarketplaceBatches();
       setBatches(data);
     } catch (err) {
       setBatchesError(
@@ -103,7 +103,7 @@ export default function OwnerMarketplaceImportPage() {
     setPreviewLoading(true);
     try {
       const mappingToUse = overrideMapping ?? columnMapping;
-      const result = await ownerAdapter.previewMarketplaceImport(
+      const result = await ownerService.previewMarketplaceImport(
         selectedFiles,
         platform,
         Object.keys(mappingToUse).length > 0 ? mappingToUse : undefined
@@ -131,7 +131,7 @@ export default function OwnerMarketplaceImportPage() {
 
     setCommitLoading(true);
     try {
-      await ownerAdapter.commitMarketplaceImport(
+      await ownerService.commitMarketplaceImport(
         preview.previewId,
         commitIdempotency || `mkt-${Date.now()}`
       );

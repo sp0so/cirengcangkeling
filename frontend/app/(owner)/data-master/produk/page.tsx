@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Image from 'next/image';
 import { createClient } from '@backend/supabase/client';
-import { ownerAdapter } from '../../../lib/adapters/ownerAdapter';
+import { ownerService } from '@backend/services/ownerService';
 import type { ProductDTO, RawMaterialDTO } from '../../../lib/contracts';
 import { upsertSandboxProduct } from '../../../lib/devSandbox';
 import { useIsolatedSandboxPreview } from '../../../lib/useIsolatedSandboxPreview';
@@ -94,9 +94,9 @@ export default function OwnerProductsPage() {
 
     try {
       const [prods, cats, mats] = await Promise.all([
-        ownerAdapter.listProducts(),
-        ownerAdapter.listCategories(),
-        ownerAdapter.listRawMaterials(),
+        ownerService.listProducts(),
+        ownerService.listCategories(),
+        ownerService.listRawMaterials(),
       ]);
       setProducts(prods);
       setCategories(cats);
@@ -288,7 +288,7 @@ export default function OwnerProductsPage() {
 
     setSaving(true);
     try {
-      await ownerAdapter.saveProduct({
+      await ownerService.saveProduct({
         id: editing?.id,
         sku,
         name,
@@ -324,7 +324,7 @@ export default function OwnerProductsPage() {
       return;
     }
     try {
-      await ownerAdapter.archiveProduct(product.id, !product.isActive);
+      await ownerService.archiveProduct(product.id, !product.isActive);
       showToast(
         product.isActive ? `${product.name} diarsipkan.` : `${product.name} diaktifkan kembali.`,
         'success'
