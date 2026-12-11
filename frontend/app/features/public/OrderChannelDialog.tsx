@@ -74,7 +74,9 @@ export function OrderChannelDialog({
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
                     <p className="text-sm font-semibold text-[#231821]">{item.platform}</p>
-                    {!hasValidUrl && <Badge tone="neutral">Tautan Belum Terverifikasi</Badge>}
+                    <Badge tone={hasValidUrl ? 'success' : 'neutral'}>
+                      {hasValidUrl ? 'Tersedia' : 'Segera Hadir'}
+                    </Badge>
                   </div>
                   <p className="text-xs text-[#50434D] mt-0.5">{item.subtitle}</p>
                 </div>

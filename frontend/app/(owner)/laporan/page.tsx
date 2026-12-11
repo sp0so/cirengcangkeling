@@ -11,7 +11,13 @@ import type {
   StockMovementDTO,
   TransactionDTO,
 } from '../../lib/contracts';
-import { formatCurrency, formatDateTime, formatNumber } from '../../lib/formatters';
+import {
+  formatCurrency,
+  formatDateTime,
+  formatExpenseCategoryLabel,
+  formatMovementTypeLabel,
+  formatNumber,
+} from '../../lib/formatters';
 import { useSessionAndToast } from '../../lib/state/SessionContext';
 import { Card } from '../../components/ui/Card';
 import { Tabs } from '../../components/ui/Tabs';
@@ -66,7 +72,12 @@ export default function OwnerReportsPage() {
     try {
       const [txRes, mvRes, finRes] = await Promise.all([
         cashierService.listTransactions({ filter }),
-        ownerService.listStockMovements({ page: 1, pageSize: 50 }),
+        ownerService.listStockMovements({
+          page: 1,
+          pageSize: 100,
+          startDate: filter.startDate,
+          endDate: filter.endDate,
+        }),
         ownerService.getFinanceSummary(filter),
       ]);
       setTransactions(txRes.items);
@@ -116,7 +127,7 @@ export default function OwnerReportsPage() {
   const movementColumns: Column<StockMovementDTO>[] = [
     { key: 'time', header: 'Waktu', render: (r) => <span className="text-xs text-[#6B5A68]">{formatDateTime(r.occurredAt)}</span> },
     { key: 'item', header: 'Item', render: (r) => <span className="font-semibold">{r.itemName}</span> },
-    { key: 'type', header: 'Jenis', render: (r) => <Badge tone="neutral">{r.movementType}</Badge> },
+    { key: 'type', header: 'Jenis', render: (r) => <Badge tone="neutral">{formatMovementTypeLabel(r.movementType)}</Badge> },
     {
       key: 'delta',
       header: 'Perubahan',
@@ -133,7 +144,7 @@ export default function OwnerReportsPage() {
   const expenseColumns: Column<ExpenseDTO>[] = [
     { key: 'code', header: 'Kode', render: (r) => <span className="font-mono font-semibold">{r.code}</span> },
     { key: 'date', header: 'Tanggal', render: (r) => r.expenseDate },
-    { key: 'cat', header: 'Kategori', render: (r) => <Badge tone="neutral">{r.category}</Badge> },
+    { key: 'cat', header: 'Kategori', render: (r) => <Badge tone="neutral">{formatExpenseCategoryLabel(r.category)}</Badge> },
     { key: 'desc', header: 'Keterangan', render: (r) => r.description },
     { key: 'amt', header: 'Nominal', align: 'right', render: (r) => <span className="font-bold text-[#BA1A1A] tabular-nums">-{formatCurrency(r.amount)}</span> },
   ];

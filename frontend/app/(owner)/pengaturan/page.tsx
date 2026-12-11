@@ -4,8 +4,9 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useIsolatedSandboxPreview } from '../../lib/useIsolatedSandboxPreview';
 import { ownerService } from '@backend/services/ownerService';
-import type { BusinessProfileSettingsDTO, UserPermissions, UserSession } from '../../lib/contracts';
+import type { BusinessProfileSettingsDTO, OrderPlatform, UserPermissions, UserSession } from '../../lib/contracts';
 import { useSessionAndToast } from '../../lib/state/SessionContext';
+import { useGlobalNavigation } from '../../components/motion/GlobalNavigationProvider';
 import { Card } from '../../components/ui/Card';
 import { Tabs } from '../../components/ui/Tabs';
 import { Button } from '../../components/ui/Button';
@@ -14,7 +15,7 @@ import { Badge } from '../../components/ui/Badge';
 import { DataTable, type Column } from '../../components/ui/Table';
 import { Dialog } from '../../components/ui/Dialog';
 import { ErrorState, PartialDataBanner } from '../../components/feedback/StateView';
-import { IconLogout, IconPlus, IconShield, IconStore, IconUser } from '../../components/Icons';
+import { IconEye, IconEyeOff, IconLogout, IconPlus, IconShield, IconStore, IconUser } from '../../components/Icons';
 
 type SettingsTab = 'profil' | 'pengguna' | 'akun';
 
@@ -22,9 +23,9 @@ export default function OwnerSettingsPage() {
   const router = useRouter();
   const isDevPreview = useIsolatedSandboxPreview();
   const { session, logout, showToast } = useSessionAndToast();
+  const { beginNavigation } = useGlobalNavigation();
 
   const [activeTab, setActiveTab] = useState<SettingsTab>('profil');
-  const [profile, setProfile] = useState<BusinessProfileSettingsDTO | null>(null);
   const [accounts, setAccounts] = useState<UserSession[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -34,6 +35,13 @@ export default function OwnerSettingsPage() {
   const [bizSlogan, setBizSlogan] = useState('');
   const [bizAddress, setBizAddress] = useState('');
   const [bizPhone, setBizPhone] = useState('');
+  const [bizHours, setBizHours] = useState('');
+  const [channelUrls, setChannelUrls] = useState<Record<OrderPlatform, string>>({
+    ShopeeFood: '',
+    Shopee: '',
+    GoFood: '',
+    GrabFood: '',
+  });
   const [savingProfile, setSavingProfile] = useState(false);
 
   // Add cashier dialog
@@ -41,8 +49,23 @@ export default function OwnerSettingsPage() {
   const [newCashierName, setNewCashierName] = useState('');
   const [newCashierEmail, setNewCashierEmail] = useState('');
   const [newCashierPass, setNewCashierPass] = useState('');
+  const [showNewCashierPass, setShowNewCashierPass] = useState(false);
   const [creatingCashier, setCreatingCashier] = useState(false);
   const [cashierError, setCashierError] = useState<string | null>(null);
+
+  const applyLoadedProfile = (p: BusinessProfileSettingsDTO) => {
+    setBizName(p.name);
+    setBizSlogan(p.slogan);
+    setBizAddress(p.address);
+    setBizPhone(p.phone);
+    setBizHours(p.hours);
+    setChannelUrls({
+      ShopeeFood: p.channelLinks.find((c) => c.platform === 'ShopeeFood')?.url || '',
+      Shopee: p.channelLinks.find((c) => c.platform === 'Shopee')?.url || '',
+      GoFood: p.channelLinks.find((c) => c.platform === 'GoFood')?.url || '',
+      GrabFood: p.channelLinks.find((c) => c.platform === 'GrabFood')?.url || '',
+    });
+  };
 
   const loadSettings = useCallback(async () => {
     setLoading(true);
@@ -51,11 +74,7 @@ export default function OwnerSettingsPage() {
     if (process.env.NODE_ENV === 'development' && isDevPreview) {
       const mod = await import('../../lib/fixtures/devFixtures');
       const p = mod.getDevSettingsProfileFixture();
-      setProfile(p);
-      setBizName(p.name);
-      setBizSlogan(p.slogan);
-      setBizAddress(p.address);
-      setBizPhone(p.phone);
+      applyLoadedProfile(p);
       setAccounts(mod.getDevStaffAccountsFixture());
       setLoading(false);
       return;
@@ -66,11 +85,7 @@ export default function OwnerSettingsPage() {
         ownerService.getSettingsProfile(),
         ownerService.listStaffAccounts(),
       ]);
-      setProfile(p);
-      setBizName(p.name);
-      setBizSlogan(p.slogan);
-      setBizAddress(p.address);
-      setBizPhone(p.phone);
+      applyLoadedProfile(p);
       setAccounts(staff);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal memuat pengaturan sistem.');
@@ -88,6 +103,7 @@ export default function OwnerSettingsPage() {
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingProfile) return;
     if (isDevPreview) {
       showToast('Mode pratinjau tidak menyimpan perubahan profil ke server.', 'warning');
       return;
@@ -99,8 +115,10 @@ export default function OwnerSettingsPage() {
         slogan: bizSlogan,
         address: bizAddress,
         phone: bizPhone,
+        hours: bizHours,
+        channelUrls,
       });
-      showToast('Profil usaha berhasil diperbarui.', 'success');
+      showToast('Profil usaha dan saluran resmi berhasil diperbarui.', 'success');
       await loadSettings();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal menyimpan profil.', 'error');
@@ -121,6 +139,7 @@ export default function OwnerSettingsPage() {
 
     try {
       await ownerService.updateCashierPermissions(account.id, nextPerm, nextActive);
+      showToast(`Izin ${account.fullName} berhasil diperbarui.`, 'success');
       await loadSettings();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal memperbarui izin kasir.', 'error');
@@ -129,6 +148,7 @@ export default function OwnerSettingsPage() {
 
   const handleCreateCashier = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (creatingCashier) return;
     setCashierError(null);
     if (isDevPreview) {
       setCashierError('Pembuatan akun dinonaktifkan di sandbox; tidak ada akun yang dibuat.');
@@ -137,12 +157,16 @@ export default function OwnerSettingsPage() {
 
     setCreatingCashier(true);
     try {
-      await ownerService.createCashierAccount({
+      const created = await ownerService.createCashierAccount({
         fullName: newCashierName,
         email: newCashierEmail,
         password: newCashierPass,
       });
+      showToast(`Akun kasir ${created.fullName} berhasil dibuat.`, 'success');
       setAddCashierOpen(false);
+      setNewCashierName('');
+      setNewCashierEmail('');
+      setNewCashierPass('');
       await loadSettings();
     } catch (err) {
       setCashierError(err instanceof Error ? err.message : 'Gagal menambahkan akun kasir.');
@@ -262,8 +286,37 @@ export default function OwnerSettingsPage() {
             </div>
             <Input label="Alamat Outlet Utama" value={bizAddress} onChange={(e) => setBizAddress(e.target.value)} />
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <Input label="Nomor Kontak / WhatsApp Resmi" value={bizPhone} onChange={(e) => setBizPhone(e.target.value)} />
-              <Input label="Jam Operasional" readOnly value={profile?.hours || 'Senin–Minggu, 09.00–21.00 WIB'} />
+              <Input
+                label="Nomor Kontak / WhatsApp Resmi"
+                value={bizPhone}
+                onChange={(e) => setBizPhone(e.target.value)}
+                placeholder="Contoh: 0857-xxxx-xxxx"
+              />
+              <Input
+                label="Jam Operasional"
+                value={bizHours}
+                onChange={(e) => setBizHours(e.target.value)}
+                placeholder="Contoh: Senin–Minggu, 09.00–21.00 WIB"
+              />
+            </div>
+            <div className="rounded-[18px] bg-[#FAF5FA] border border-[#EAD7E8] p-4 flex flex-col gap-3">
+              <p className="text-xs font-semibold uppercase tracking-[0.2px] text-[#572154]">
+                Tautan Saluran Pemesanan Resmi (Opsional)
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {(['ShopeeFood', 'Shopee', 'GoFood', 'GrabFood'] as const).map((plat) => (
+                  <Input
+                    key={plat}
+                    label={`Tautan ${plat}`}
+                    type="url"
+                    value={channelUrls[plat]}
+                    onChange={(e) =>
+                      setChannelUrls((prev) => ({ ...prev, [plat]: e.target.value }))
+                    }
+                    placeholder={`https://... (${plat})`}
+                  />
+                ))}
+              </div>
             </div>
             <div className="flex justify-end pt-2">
               <Button type="submit" variant="primary" loading={savingProfile} loadingText="Menyimpan...">
@@ -275,8 +328,8 @@ export default function OwnerSettingsPage() {
       ) : activeTab === 'pengguna' ? (
         <div className="flex flex-col gap-4">
           <PartialDataBanner
-            title="Otorisasi 2 Peran & Izin Granular Kasir (BACKEND REQUIRED)"
-            description="Sistem hanya mendukung peran Owner dan Kasir. Izin stock_receive & production_record kasir berstatus default OFF; penyimpanan permanen & pembuatan akun kasir baru membutuhkan endpoint server Owner-only."
+            title="Otorisasi 2 Peran & Izin Granular Kasir"
+            description="Sistem hanya mendukung peran Owner dan Kasir. Izin stock_receive & production_record kasir berstatus default nonaktif dan dikelola langsung oleh Owner."
           />
           <div className="flex justify-end">
             <Button
@@ -284,6 +337,10 @@ export default function OwnerSettingsPage() {
               size="md"
               onClick={() => {
                 setCashierError(null);
+                setNewCashierName('');
+                setNewCashierEmail('');
+                setNewCashierPass('');
+                setShowNewCashierPass(false);
                 setAddCashierOpen(true);
               }}
               leftIcon={<IconPlus size={18} />}
@@ -324,6 +381,7 @@ export default function OwnerSettingsPage() {
             <Button
               variant="danger"
               onClick={async () => {
+                beginNavigation('Keluar dari sistem...');
                 if (!isDevPreview) await logout();
                 router.replace('/login');
               }}
@@ -348,9 +406,40 @@ export default function OwnerSettingsPage() {
               {cashierError}
             </div>
           )}
-          <Input label="Nama Lengkap Kasir" required value={newCashierName} onChange={(e) => setNewCashierName(e.target.value)} />
-          <Input label="Email Login" type="email" required value={newCashierEmail} onChange={(e) => setNewCashierEmail(e.target.value)} />
-          <Input label="Kata Sandi Awal" type="password" required minLength={8} value={newCashierPass} onChange={(e) => setNewCashierPass(e.target.value)} />
+          <Input
+            label="Nama Lengkap Kasir"
+            required
+            value={newCashierName}
+            onChange={(e) => setNewCashierName(e.target.value)}
+            placeholder="Contoh: Yuni"
+          />
+          <Input
+            label="Email Login"
+            type="email"
+            required
+            value={newCashierEmail}
+            onChange={(e) => setNewCashierEmail(e.target.value)}
+            placeholder="nama@cirengcangkeling.com"
+          />
+          <Input
+            label="Kata Sandi Awal"
+            type={showNewCashierPass ? 'text' : 'password'}
+            required
+            minLength={8}
+            value={newCashierPass}
+            onChange={(e) => setNewCashierPass(e.target.value)}
+            placeholder="Minimal 8 karakter"
+            rightAdornment={
+              <button
+                type="button"
+                aria-label={showNewCashierPass ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'}
+                onClick={() => setShowNewCashierPass((prev) => !prev)}
+                className="p-1 text-[#6B5A68] hover:text-[#572154] cursor-pointer"
+              >
+                {showNewCashierPass ? <IconEyeOff size={16} /> : <IconEye size={16} />}
+              </button>
+            }
+          />
           <div className="flex justify-end gap-2.5 pt-2 border-t border-[#EAD7E8]">
             <Button type="button" variant="outline" onClick={() => setAddCashierOpen(false)}>
               Batal

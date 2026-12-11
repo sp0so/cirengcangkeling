@@ -13,6 +13,7 @@ import { getSandboxUrl } from '../../lib/devSandbox';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { BrandLoader } from '../../components/feedback/BrandLoader';
+import { useGlobalNavigation } from '../../components/motion/GlobalNavigationProvider';
 import { motionTokens } from '../../lib/motion';
 import {
   IconCrown,
@@ -36,6 +37,7 @@ function LoginFormContent() {
   const searchParams = useSearchParams();
   const nextPath = searchParams.get('next');
   const { refreshSession, showToast } = useSessionAndToast();
+  const { beginNavigation, endNavigation } = useGlobalNavigation();
 
   const [selectedRole, setSelectedRole] = useState<AppRole | null>(null);
   const [email, setEmail] = useState('');
@@ -70,6 +72,11 @@ function LoginFormContent() {
     }
 
     setSubmitting(true);
+    beginNavigation(
+      selectedRole === 'owner'
+        ? 'Memverifikasi akun & membuka Portal Pemilik...'
+        : 'Memverifikasi akun & membuka Portal Kasir...'
+    );
     try {
       const verified = await authService.loginWithRole(selectedRole, email, password);
       await refreshSession();
@@ -90,6 +97,7 @@ function LoginFormContent() {
         router.replace(safeNext);
       }
     } catch (err) {
+      endNavigation();
       const msg =
         err instanceof Error
           ? err.message

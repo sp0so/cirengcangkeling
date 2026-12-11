@@ -9,7 +9,13 @@ import type {
   RawMaterialDTO,
   StockMovementDTO,
 } from '../../../lib/contracts';
-import { formatCurrency, formatDateTime, formatNumber } from '../../../lib/formatters';
+import {
+  formatCurrency,
+  formatDateTime,
+  formatMovementSourceLabel,
+  formatMovementTypeLabel,
+  formatNumber,
+} from '../../../lib/formatters';
 import { useSessionAndToast } from '../../../lib/state/SessionContext';
 import { Card } from '../../../components/ui/Card';
 import { Tabs } from '../../../components/ui/Tabs';
@@ -64,7 +70,9 @@ export default function OwnerInventoryPage() {
   // Production form (Hybrid: recipe optional + manual raw materials)
   const [prodProductId, setProdProductId] = useState('');
   const [prodActualOutput, setProdActualOutput] = useState('20');
-  const [prodMaterials, setProdMaterials] = useState<Array<{ rawMaterialId: string; actualQuantity: string }>>([]);
+  const [prodMaterials, setProdMaterials] = useState<
+    Array<{ rowKey: string; rawMaterialId: string; actualQuantity: string }>
+  >([]);
   const [prodNotes, setProdNotes] = useState('');
   const [prodIdempotency, setProdIdempotency] = useState('');
   const [prodLoading, setProdLoading] = useState(false);
@@ -132,7 +140,9 @@ export default function OwnerInventoryPage() {
     setProdProductId(products[0]?.id || '');
     setProdActualOutput('20');
     setProdMaterials(
-      materials[0] ? [{ rawMaterialId: materials[0].id, actualQuantity: '2' }] : []
+      materials[0]
+        ? [{ rowKey: createIdempotencyKey('mat'), rawMaterialId: materials[0].id, actualQuantity: '2' }]
+        : []
     );
     setProdNotes('');
     setProdIdempotency(createIdempotencyKey('prd'));
@@ -141,8 +151,10 @@ export default function OwnerInventoryPage() {
   };
 
   const openAdjustModal = () => {
-    setAdjItemType('raw_material');
-    setAdjItemId(materials[0]?.id || '');
+    const defaultType: 'raw_material' | 'finished_good' =
+      materials.length === 0 && products.length > 0 ? 'finished_good' : 'raw_material';
+    setAdjItemType(defaultType);
+    setAdjItemId(defaultType === 'raw_material' ? materials[0]?.id || '' : products[0]?.id || '');
     setAdjDelta('0');
     setAdjReason('Stock opname berkala');
     setAdjIdempotency(createIdempotencyKey('adj'));
@@ -161,7 +173,13 @@ export default function OwnerInventoryPage() {
 
   const handleSubmitPurchase = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (purLoading) return;
     setPurError(null);
+
+    if (!purItemId) {
+      setPurError('Pilih item yang akan dicatat terlebih dahulu.');
+      return;
+    }
 
     if (process.env.NODE_ENV === 'development' && isDevPreview) {
       setPurError('Mode pratinjau tidak melakukan mutasi stok. Masuk sebagai Owner untuk mencatat pembelian.');
@@ -193,7 +211,13 @@ export default function OwnerInventoryPage() {
 
   const handleSubmitProduction = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (prodLoading) return;
     setProdError(null);
+
+    if (!prodProductId) {
+      setProdError('Pilih produk jadi yang diproduksi terlebih dahulu.');
+      return;
+    }
 
     if (process.env.NODE_ENV === 'development' && isDevPreview) {
       setProdError('Mode pratinjau tidak melakukan mutasi stok produksi.');
@@ -224,8 +248,17 @@ export default function OwnerInventoryPage() {
 
   const handleSubmitAdjust = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (adjLoading) return;
     setAdjError(null);
 
+    if (!adjItemId) {
+      setAdjError('Pilih item persediaan yang akan disesuaikan.');
+      return;
+    }
+    if (!Number.isFinite(Number(adjDelta)) || Number(adjDelta) === 0) {
+      setAdjError('Selisih perubahan stok tidak boleh bernilai 0.');
+      return;
+    }
     if (projectedAdjStock < 0) {
       setAdjError('Penyesuaian ditolak: stok akhir tidak boleh kurang dari 0.');
       return;
@@ -374,7 +407,7 @@ export default function OwnerInventoryPage() {
         <div>
           <p className="font-semibold text-[#231821]">{row.itemName}</p>
           <p className="text-xs text-[#6B5A68]">
-            {row.itemType === 'raw_material' ? 'Bahan Baku' : 'Produk Jadi'} • {row.source}
+            {row.itemType === 'raw_material' ? 'Bahan Baku' : 'Produk Jadi'} • {formatMovementTypeLabel(row.movementType)} ({formatMovementSourceLabel(row.source)})
           </p>
         </div>
       ),
@@ -526,6 +559,15 @@ export default function OwnerInventoryPage() {
             <Select
               label="Nama Item"
               value={purItemId}
+              placeholder={
+                purItemType === 'raw_material'
+                  ? materials.length === 0
+                    ? 'Belum ada bahan baku aktif'
+                    : 'Pilih bahan baku...'
+                  : products.length === 0
+                  ? 'Belum ada produk jadi aktif'
+                  : 'Pilih produk jadi...'
+              }
               onChange={(e) => setPurItemId(e.target.value)}
               options={
                 purItemType === 'raw_material'
@@ -609,6 +651,7 @@ export default function OwnerInventoryPage() {
             <Select
               label="Produk Jadi yang Diproduksi"
               value={prodProductId}
+              placeholder={products.length === 0 ? 'Belum ada produk aktif' : 'Pilih produk...'}
               onChange={(e) => setProdProductId(e.target.value)}
               options={products.map((p) => ({
                 value: p.id,
@@ -637,7 +680,7 @@ export default function OwnerInventoryPage() {
                 onClick={() =>
                   setProdMaterials([
                     ...prodMaterials,
-                    { rawMaterialId: materials[0]?.id || '', actualQuantity: '1' },
+                    { rowKey: createIdempotencyKey('mat'), rawMaterialId: materials[0]?.id || '', actualQuantity: '1' },
                   ])
                 }
                 disabled={materials.length === 0}
@@ -647,7 +690,7 @@ export default function OwnerInventoryPage() {
               </Button>
             </div>
             {prodMaterials.map((row, idx) => (
-              <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+              <div key={row.rowKey} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
                 <div className="sm:col-span-7">
                   <Select
                     label="Bahan Baku"
@@ -740,6 +783,15 @@ export default function OwnerInventoryPage() {
             <Select
               label="Item"
               value={adjItemId}
+              placeholder={
+                adjItemType === 'raw_material'
+                  ? materials.length === 0
+                    ? 'Belum ada bahan baku aktif'
+                    : 'Pilih bahan baku...'
+                  : products.length === 0
+                  ? 'Belum ada produk jadi aktif'
+                  : 'Pilih produk jadi...'
+              }
               onChange={(e) => setAdjItemId(e.target.value)}
               options={
                 adjItemType === 'raw_material'

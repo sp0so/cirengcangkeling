@@ -88,3 +88,50 @@ export function formatNumber(
 
 export const formatCurrency = formatIDR;
 export const formatDateTime = formatDateTimeID;
+
+const MOVEMENT_TYPE_LABELS: Record<string, string> = {
+  purchase: 'Penerimaan Stok',
+  purchase_in: 'Penerimaan Stok',
+  production_in: 'Hasil Produksi',
+  production_out: 'Pemakaian Bahan Baku',
+  sale: 'Penjualan POS',
+  sales: 'Penjualan POS',
+  pos_sale_out: 'Penjualan POS',
+  adjustment: 'Penyesuaian Stok',
+  stock_adjustment: 'Penyesuaian Stok',
+};
+
+const MOVEMENT_SOURCE_LABELS: Record<string, string> = {
+  purchase: 'Pembelian Stok',
+  production: 'Batch Produksi',
+  stock_adjustment: 'Penyesuaian Stok',
+  sales_transaction: 'Transaksi POS',
+  adjustment: 'Penyesuaian Stok',
+  manual: 'Input Manual',
+};
+
+const EXPENSE_CATEGORY_LABELS: Record<string, string> = {
+  bahan_baku: 'Bahan Baku',
+  operasional: 'Operasional',
+  utilitas: 'Utilitas',
+  gaji: 'Gaji Staf',
+  lainnya: 'Lainnya',
+};
+
+export function formatMovementTypeLabel(movementType: string | null | undefined): string {
+  if (!movementType) return 'Mutasi Stok';
+  const normalized = movementType.trim().toLowerCase();
+  return MOVEMENT_TYPE_LABELS[normalized] ?? movementType.replaceAll('_', ' ');
+}
+
+export function formatMovementSourceLabel(source: string | null | undefined): string {
+  if (!source) return 'Sistem';
+  const normalized = source.trim().toLowerCase();
+  return MOVEMENT_SOURCE_LABELS[normalized] ?? formatMovementTypeLabel(normalized);
+}
+
+export function formatExpenseCategoryLabel(category: string | null | undefined): string {
+  if (!category) return 'Operasional';
+  const normalized = category.trim().toLowerCase();
+  return EXPENSE_CATEGORY_LABELS[normalized] ?? category.replaceAll('_', ' ');
+}

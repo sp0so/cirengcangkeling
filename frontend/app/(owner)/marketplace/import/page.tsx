@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useIsolatedSandboxPreview } from '../../../lib/useIsolatedSandboxPreview';
 import { ownerService } from '@backend/services/ownerService';
 import type {
+  ImportColumnMapping,
   ImportPreviewResult,
   ImportRowPreview,
   MarketplaceBatchDTO,
@@ -17,8 +18,8 @@ import { Button } from '../../../components/ui/Button';
 import { Select } from '../../../components/ui/Input';
 import { Badge } from '../../../components/ui/Badge';
 import { DataTable, type Column } from '../../../components/ui/Table';
-import { EmptyState, ErrorState, PartialDataBanner } from '../../../components/feedback/StateView';
-import { IconCheckCircle, IconMarketplace, IconUpload } from '../../../components/Icons';
+import { EmptyState, ErrorState } from '../../../components/feedback/StateView';
+import { IconCheckCircle, IconClose, IconMarketplace, IconUpload } from '../../../components/Icons';
 
 type ImportTab = 'upload' | 'consolidated' | 'history';
 
@@ -29,10 +30,13 @@ export default function OwnerMarketplaceImportPage() {
   const [activeTab, setActiveTab] = useState<ImportTab>('upload');
   const [platform, setPlatform] = useState<OrderPlatform>('ShopeeFood');
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+  const [columnMapping, setColumnMapping] = useState<ImportColumnMapping>({});
+  const [showMappingEditor, setShowMappingEditor] = useState(false);
   const [preview, setPreview] = useState<ImportPreviewResult | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [commitLoading, setCommitLoading] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
+  const [commitIdempotency, setCommitIdempotency] = useState('');
 
   const [batches, setBatches] = useState<MarketplaceBatchDTO[]>([]);
   const [loadingBatches, setLoadingBatches] = useState(true);
@@ -69,18 +73,46 @@ export default function OwnerMarketplaceImportPage() {
   }, [loadBatches]);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []);
-    setSelectedFiles(files);
+    const incoming = Array.from(e.target.files || []);
+    if (incoming.length === 0) return;
+    setSelectedFiles((prev) => {
+      const seen = new Set(prev.map((f) => `${f.name}-${f.size}`));
+      const merged = [...prev];
+      incoming.forEach((file) => {
+        if (!seen.has(`${file.name}-${file.size}`)) {
+          merged.push(file);
+        }
+      });
+      return merged;
+    });
+    setPreview(null);
+    setColumnMapping({});
+    setImportError(null);
+    e.currentTarget.value = '';
+  };
+
+  const handleRemoveFile = (index: number) => {
+    setSelectedFiles((prev) => prev.filter((_, idx) => idx !== index));
     setPreview(null);
     setImportError(null);
   };
 
-  const handleGeneratePreview = async () => {
+  const handleGeneratePreview = async (overrideMapping?: ImportColumnMapping) => {
+    if (previewLoading) return;
     setImportError(null);
     setPreviewLoading(true);
     try {
-      const result = await ownerService.previewMarketplaceImport(selectedFiles, platform);
+      const mappingToUse = overrideMapping ?? columnMapping;
+      const result = await ownerService.previewMarketplaceImport(
+        selectedFiles,
+        platform,
+        Object.keys(mappingToUse).length > 0 ? mappingToUse : undefined
+      );
       setPreview(result);
+      if (result.mapping) {
+        setColumnMapping(result.mapping);
+      }
+      setCommitIdempotency(`mkt-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
       showToast(`Pratinjau ${result.rows.length} baris berhasil dibuat.`, 'success');
     } catch (err) {
       setImportError(err instanceof Error ? err.message : 'Gagal memproses pratinjau file.');
@@ -90,7 +122,7 @@ export default function OwnerMarketplaceImportPage() {
   };
 
   const handleCommitBatch = async () => {
-    if (!preview) return;
+    if (!preview || commitLoading) return;
     setImportError(null);
     if (isDevPreview) {
       setImportError('Commit impor dinonaktifkan di sandbox; batch tidak disimpan ke database.');
@@ -99,10 +131,14 @@ export default function OwnerMarketplaceImportPage() {
 
     setCommitLoading(true);
     try {
-      await ownerService.commitMarketplaceImport(preview.previewId, `mkt-${Date.now()}`);
+      await ownerService.commitMarketplaceImport(
+        preview.previewId,
+        commitIdempotency || `mkt-${Date.now()}`
+      );
       showToast('Batch impor berhasil disimpan ke database.', 'success');
       setPreview(null);
       setSelectedFiles([]);
+      setColumnMapping({});
       await loadBatches();
     } catch (err) {
       setImportError(err instanceof Error ? err.message : 'Gagal menyimpan batch impor.');
@@ -156,6 +192,9 @@ export default function OwnerMarketplaceImportPage() {
     { key: 'importedAt', header: 'Diimpor', render: (r) => <span className="text-xs text-[#6B5A68]">{formatDateTime(r.importedAt)}</span> },
   ];
 
+  const chronologicalBatches = [...batches].sort((a, b) =>
+    a.periodLabel.localeCompare(b.periodLabel) || a.importedAt.localeCompare(b.importedAt)
+  );
   const consolidatedGross = batches.reduce((acc, b) => acc + b.grossAmount, 0);
   const consolidatedFee = batches.reduce((acc, b) => acc + b.platformFee + b.discountAmount, 0);
   const consolidatedNet = batches.reduce((acc, b) => acc + b.netAmount, 0);
@@ -167,14 +206,9 @@ export default function OwnerMarketplaceImportPage() {
           Impor Laporan Marketplace
         </h1>
         <p className="text-sm text-[#6B5A68] mt-1">
-          Unggah multi-file laporan ShopeeFood, Shopee, GoFood, atau GrabFood untuk pratinjau duplikat & konsolidasi.
+          Unggah multi-file laporan ShopeeFood, Shopee, GoFood, atau GrabFood (.csv, .xls, .xlsx) untuk pratinjau duplikat & konsolidasi kronologis.
         </p>
       </div>
-
-      <PartialDataBanner
-        title="Integrasi Server Impor Marketplace (BACKEND REQUIRED)"
-        description="Unggahan .csv dapat dipratinjau secara lokal di browser. Parsing .xlsx/.xls dan commit idempoten lintas batch menunggu endpoint backend (/api/marketplace/import/*)."
-      />
 
       <Card variant="elevated" padding="sm">
         <Tabs
@@ -226,7 +260,7 @@ export default function OwnerMarketplaceImportPage() {
                   disabled={selectedFiles.length === 0}
                   loading={previewLoading}
                   loadingText="Memeriksa..."
-                  onClick={handleGeneratePreview}
+                  onClick={() => void handleGeneratePreview()}
                   leftIcon={<IconUpload size={16} aria-hidden="true" />}
                 >
                   Pratinjau Data
@@ -236,11 +270,83 @@ export default function OwnerMarketplaceImportPage() {
 
             {selectedFiles.length > 0 && (
               <div className="flex flex-wrap gap-2">
-                {selectedFiles.map((file) => (
-                  <Badge key={file.name} tone="neutral">
-                    {file.name} ({Math.max(1, Math.round(file.size / 1024))} KB)
-                  </Badge>
+                {selectedFiles.map((file, idx) => (
+                  <span
+                    key={`${file.name}-${file.size}`}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-[#FAF5FA] border border-[#DFC8DD] px-3 py-1 text-xs font-medium text-[#231821]"
+                  >
+                    <span>
+                      {file.name} ({Math.max(1, Math.round(file.size / 1024))} KB)
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={`Hapus file ${file.name}`}
+                      onClick={() => handleRemoveFile(idx)}
+                      className="text-[#6B5A68] hover:text-[#BA1A1A] cursor-pointer"
+                    >
+                      <IconClose size={13} />
+                    </button>
+                  </span>
                 ))}
+              </div>
+            )}
+
+            {preview?.detectedHeaders && preview.detectedHeaders.length > 0 && (
+              <div className="rounded-[16px] bg-[#FAF5FA] border border-[#EAD7E8] p-4 flex flex-col gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-[#572154]">
+                    Pemetaan Kolom Laporan ({preview.detectedHeaders.length} kolom terdeteksi)
+                  </p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setShowMappingEditor((prev) => !prev)}
+                  >
+                    {showMappingEditor ? 'Tutup Pemetaan' : 'Sesuaikan Pemetaan Kolom'}
+                  </Button>
+                </div>
+                {showMappingEditor && (
+                  <div className="flex flex-col gap-3 pt-2 border-t border-[#EAD7E8]">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+                      {(
+                        [
+                          { key: 'orderId', label: 'ID Pesanan' },
+                          { key: 'orderDate', label: 'Tanggal/Waktu' },
+                          { key: 'grossAmount', label: 'Nilai Bruto' },
+                          { key: 'discountAmount', label: 'Diskon' },
+                          { key: 'platformFee', label: 'Komisi/Fee' },
+                          { key: 'netAmount', label: 'Nilai Bersih' },
+                        ] as const
+                      ).map((field) => (
+                        <Select
+                          key={field.key}
+                          label={field.label}
+                          value={columnMapping[field.key] || ''}
+                          placeholder="Deteksi otomatis"
+                          onChange={(e) =>
+                            setColumnMapping((prev) => ({
+                              ...prev,
+                              [field.key]: e.target.value || undefined,
+                            }))
+                          }
+                          options={preview.detectedHeaders!.map((h) => ({ value: h, label: h }))}
+                        />
+                      ))}
+                    </div>
+                    <div className="flex justify-end">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        loading={previewLoading}
+                        onClick={() => void handleGeneratePreview(columnMapping)}
+                      >
+                        Terapkan Pemetaan & Pratinjau Ulang
+                      </Button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -265,6 +371,7 @@ export default function OwnerMarketplaceImportPage() {
                 <Button
                   variant="primary"
                   size="md"
+                  disabled={preview.counts.valid === 0}
                   loading={commitLoading}
                   loadingText="Menyimpan Batch..."
                   onClick={handleCommitBatch}
@@ -301,7 +408,7 @@ export default function OwnerMarketplaceImportPage() {
             <DataTable
               caption="Laporan terkonsolidasi marketplace"
               columns={batchColumns}
-              data={batches}
+              data={chronologicalBatches}
               rowKey={(r) => r.id}
               loading={loadingBatches}
               emptyTitle="Belum Ada Batch Terkonsolidasi"

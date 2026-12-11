@@ -5,6 +5,7 @@ import './globals.css';
 import { SessionAndToastProvider } from './lib/state/SessionContext';
 import { MotionProvider } from './components/motion/MotionPrimitives';
 import { PublicSmoothScroll } from './components/motion/PublicSmoothScroll';
+import { GlobalNavigationProvider } from './components/motion/GlobalNavigationProvider';
 
 const plusJakartaSans = Plus_Jakarta_Sans({
   subsets: ['latin'],
@@ -37,7 +38,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       <body className="min-h-full flex flex-col font-sans bg-[#FAF5FA] text-[#231821]">
         <MotionProvider>
           <SessionAndToastProvider>
-            <PublicSmoothScroll>{children}</PublicSmoothScroll>
+            <GlobalNavigationProvider>
+              <PublicSmoothScroll>{children}</PublicSmoothScroll>
+            </GlobalNavigationProvider>
           </SessionAndToastProvider>
         </MotionProvider>
       </body>

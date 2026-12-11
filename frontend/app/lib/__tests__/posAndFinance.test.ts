@@ -7,7 +7,12 @@ import {
   calculateRecipeBatchCost,
   formatSequentialCode,
 } from '../calculations';
-import { parseReportCSV } from '../csvParser';
+import { parseReportCSV, parseTabularMarketplaceRows } from '../csvParser';
+import {
+  formatExpenseCategoryLabel,
+  formatMovementSourceLabel,
+  formatMovementTypeLabel,
+} from '../formatters';
 import { marketplaceService } from '@backend/services/marketplaceService';
 
 describe('POS Checkout Calculations', () => {
@@ -161,5 +166,54 @@ describe('Backend Marketplace CSV Report Parser', () => {
     );
     expect(invalidResult.records).toHaveLength(0);
     expect(invalidResult.errors).toHaveLength(3);
+  });
+
+  it('parses ShopeeFood Income Details CSV with metadata rows, Order Type ("Delivery order"), and DD-MM-YYYY dates', () => {
+    const shopeeFoodCsv = [
+      'Merchant Name,Cireng Cangkeling',
+      'Period,04-12-2026',
+      '',
+      'Order ID,Order Type,Order Complete Time,Order Amount,Merchant Discount,Commission Fee,Merchant Net Income,Order Status',
+      '261204ABCD,Delivery order,04-12-2026 14:30:00,Rp 36.000,-Rp 2.000,-Rp 6.000,Rp 28.000,Completed',
+      '261204EFGH,Pick-up,04 Des 2026 16:00,18000,0,0,18000,Cancelled',
+    ].join('\n');
+
+    const result = parseReportCSV(shopeeFoodCsv, 'shopeefood');
+    expect(result.records).toHaveLength(1);
+    expect(result.records[0].platformOrderId).toBe('261204ABCD');
+    expect(result.records[0].orderDate.startsWith('2026-12-04')).toBe(true);
+    expect(result.records[0].grossAmount).toBe(36000);
+    expect(result.records[0].discountAmount).toBe(2000);
+    expect(result.records[0].platformFee).toBe(6000);
+    expect(result.records[0].netAmount).toBe(28000);
+    expect(result.errors).toHaveLength(1);
+    expect(result.errors[0].reason).toContain('tidak dihitung sebagai omzet');
+  });
+
+  it('parses spreadsheet rows with Excel serial dates and custom column mapping', () => {
+    const result = parseTabularMarketplaceRows(
+      [
+        ['Kode Order', 'Waktu Selesai', 'Bruto', 'Net'],
+        ['GF-991', '46360', 'Rp 45.000', 'Rp 36.000'],
+      ],
+      'gofood',
+      { orderId: 'Kode Order', orderDate: 'Waktu Selesai', grossAmount: 'Bruto', netAmount: 'Net' }
+    );
+    expect(result.errors).toHaveLength(0);
+    expect(result.records).toHaveLength(1);
+    expect(result.records[0].netAmount).toBe(36000);
+  });
+});
+
+describe('Indonesian Operational Report Label Formatters (O08)', () => {
+  it('maps system movement and expense codes to human-readable Indonesian labels', () => {
+    expect(formatMovementTypeLabel('adjustment')).toBe('Penyesuaian Stok');
+    expect(formatMovementTypeLabel('production_in')).toBe('Hasil Produksi');
+    expect(formatMovementTypeLabel('production_out')).toBe('Pemakaian Bahan Baku');
+    expect(formatMovementTypeLabel('purchase')).toBe('Penerimaan Stok');
+    expect(formatMovementTypeLabel('purchase_in')).toBe('Penerimaan Stok');
+    expect(formatMovementTypeLabel('sale')).toBe('Penjualan POS');
+    expect(formatMovementSourceLabel('stock_adjustment')).toBe('Penyesuaian Stok');
+    expect(formatExpenseCategoryLabel('bahan_baku')).toBe('Bahan Baku');
   });
 });

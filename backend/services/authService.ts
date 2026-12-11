@@ -66,7 +66,6 @@ export const authService = {
       email: profile.email,
       role: actualRole,
       isActive: Boolean(profile.is_active),
-      // BACKEND REQUIRED: Read stock_receive & production_record once added to profiles/RLS
       permissions: {
         stockReceive: actualRole === 'owner' || Boolean(profile.can_receive_stock),
         productionRecord: actualRole === 'owner' || Boolean(profile.can_record_production),

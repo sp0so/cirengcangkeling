@@ -105,6 +105,7 @@ export interface ProductDTO {
   minStock: number;
   imageUrl: string;
   isActive: boolean;
+  isFeatured?: boolean;
   hasRecipe?: boolean;
 }
 
@@ -236,10 +237,27 @@ export interface ImportRowPreview {
   reason?: string;
 }
 
+export interface ImportColumnMapping {
+  orderId?: string;
+  orderDate?: string;
+  grossAmount?: string;
+  discountAmount?: string;
+  platformFee?: string;
+  netAmount?: string;
+  refundAmount?: string;
+  status?: string;
+  productName?: string;
+  quantity?: string;
+  customerName?: string;
+}
+
 export interface ImportPreviewResult {
   previewId: string;
   platform: OrderPlatform;
   fileName: string;
+  fileHash?: string;
+  detectedHeaders?: string[];
+  mapping?: ImportColumnMapping;
   reportType: 'order' | 'item' | 'aggregate';
   counts: {
     valid: number;
@@ -324,6 +342,7 @@ export interface ProductSaveInput {
   minStock: number;
   imageUrl?: string;
   isActive: boolean;
+  isFeatured?: boolean;
   recipeMaterials?: Array<{
     rawMaterialId: string;
     quantity: number;

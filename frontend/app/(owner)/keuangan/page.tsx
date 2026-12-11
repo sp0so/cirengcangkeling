@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useIsolatedSandboxPreview } from '../../lib/useIsolatedSandboxPreview';
 import { ownerService } from '@backend/services/ownerService';
 import type { ExpenseDTO, FinanceSummaryDTO, ReportFilter } from '../../lib/contracts';
-import { formatCurrency, formatNumber } from '../../lib/formatters';
+import { formatCurrency, formatExpenseCategoryLabel, formatNumber } from '../../lib/formatters';
 import { useSessionAndToast } from '../../lib/state/SessionContext';
 import { Card, KpiCard } from '../../components/ui/Card';
 import { Tabs } from '../../components/ui/Tabs';
@@ -48,6 +48,7 @@ export default function OwnerFinancePage() {
   const [amount, setAmount] = useState('');
   const [expenseDate, setExpenseDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [description, setDescription] = useState('');
+  const [expIdempotency, setExpIdempotency] = useState('');
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -84,10 +85,21 @@ export default function OwnerFinancePage() {
 
   const handleSaveExpense = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     setFormError(null);
 
     if (process.env.NODE_ENV === 'development' && isDevPreview) {
       setFormError('Mode pratinjau tidak menyimpan transaksi pengeluaran ke database.');
+      return;
+    }
+
+    const numericAmount = Number(amount);
+    if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+      setFormError('Nominal pengeluaran harus lebih besar dari Rp 0.');
+      return;
+    }
+    if (!description.trim()) {
+      setFormError('Keterangan pengeluaran wajib diisi.');
       return;
     }
 
@@ -96,10 +108,10 @@ export default function OwnerFinancePage() {
       await ownerService.createExpense({
         category,
         paymentMethod,
-        amount: Number(amount),
+        amount: numericAmount,
         expenseDate,
         description,
-        idempotencyKey: `exp-${Date.now()}`,
+        idempotencyKey: expIdempotency || `exp-${Date.now()}`,
       });
       showToast('Data pengeluaran berhasil dicatat.', 'success');
       setModalOpen(false);
@@ -128,7 +140,7 @@ export default function OwnerFinancePage() {
       key: 'category',
       header: 'Kategori',
       render: (row) => (
-        <Badge tone="neutral">{row.category.replace('_', ' ')}</Badge>
+        <Badge tone="neutral">{formatExpenseCategoryLabel(row.category)}</Badge>
       ),
     },
     {
@@ -187,6 +199,10 @@ export default function OwnerFinancePage() {
             size="md"
             onClick={() => {
               setFormError(null);
+              setAmount('');
+              setDescription('');
+              setExpenseDate(new Date().toISOString().slice(0, 10));
+              setExpIdempotency(`exp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
               setModalOpen(true);
             }}
             leftIcon={<IconPlus size={18} aria-hidden="true" />}
@@ -311,7 +327,7 @@ export default function OwnerFinancePage() {
                     <div className="min-w-0">
                       <p className="font-semibold text-[#231821] truncate">{exp.description}</p>
                       <p className="text-xs text-[#6B5A68]">
-                        {exp.expenseDate} • {exp.category.replace('_', ' ')}
+                        {exp.expenseDate} • {formatExpenseCategoryLabel(exp.category)}
                       </p>
                     </div>
                     <span className="font-bold text-[#BA1A1A] tabular-nums shrink-0">

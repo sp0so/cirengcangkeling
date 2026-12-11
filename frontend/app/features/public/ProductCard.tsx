@@ -18,7 +18,9 @@ export function PublicProductCard({
   onOrder: (product: PublicProduct) => void;
   onInspect?: (product: PublicProduct) => void;
 }) {
-  const [imgSrc, setImgSrc] = useState(product.imageUrl);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const imgSrc =
+    failedSrc === product.imageUrl ? '/images/cireng-rujak-original.jpg' : product.imageUrl;
   const isOut = product.stockStatus === 'out';
   const isFrozen = product.category.toLowerCase().includes('frozen');
 
@@ -38,7 +40,7 @@ export function PublicProductCard({
           alt={product.name}
           fill
           sizes="(max-width: 768px) 100vw, (max-width: 1024px) 50vw, 33vw"
-          onError={() => setImgSrc('/images/cireng-rujak-original.jpg')}
+          onError={() => setFailedSrc(product.imageUrl)}
           className="object-cover transition-transform duration-300 ease-out hover:scale-[1.03]"
         />
       </div>
