@@ -1,13 +1,21 @@
 export {
   detectDelimiter,
+  detectMarketplacePlatform,
+  extractDocumentReportDate,
+  extractJakartaDateOnly,
+  makeJakartaIso,
   parseMarketplaceDate,
   parseMarketplaceMoney,
   parseReportCSV,
   parseTabularMarketplaceRows,
+  parseTimeHHMM,
   splitCsvLine,
+  validateFileSignature,
   type MarketplaceColumnMapping,
   type MarketplaceOrderRecord,
   type MarketplaceParseError,
   type MarketplaceParseResult,
+  type PlatformDetectionResult,
   type SupportedMarketplacePlatform,
 } from '@backend/core/marketplaceParser';
+export { parseReportPDF } from '@backend/core/pdfReportParser';
