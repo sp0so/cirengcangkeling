@@ -23,6 +23,7 @@ import type {
   SalesTrendPoint,
   StockAdjustmentInput,
   StockMovementDTO,
+  TransactionDTO,
   UserPermissions,
   UserSession,
 } from '@/app/lib/contracts';
@@ -90,7 +91,7 @@ export const ownerService = {
     ]);
 
     if (txRes.error || prodRes.error || matRes.error) {
-      throw new Error('Sebagian ringkasan dashboard belum tersedia dari database.');
+      throw new Error('Sebagian ringkasan dashboard belum dapat dimuat saat ini.');
     }
 
     const txRows = txRes.data || [];
@@ -295,6 +296,132 @@ export const ownerService = {
     }
   },
 
+  async deleteOrArchiveProduct(productId: string): Promise<{ action: 'deleted' | 'archived' }> {
+    const supabase = createClient();
+    const [txRef, prodRef, adjRef] = await Promise.all([
+      supabase.from('sales_transaction_details').select('id').eq('product_id', productId).limit(1),
+      supabase.from('productions').select('id').eq('product_id', productId).limit(1),
+      supabase.from('stock_adjustment_details').select('id').eq('item_id', productId).limit(1),
+    ]);
+
+    const hasHistory =
+      (txRef.data && txRef.data.length > 0) ||
+      (prodRef.data && prodRef.data.length > 0) ||
+      (adjRef.data && adjRef.data.length > 0);
+
+    if (hasHistory) {
+      await this.archiveProduct(productId, false);
+      return { action: 'archived' };
+    }
+
+    const { error } = await supabase.from('products').delete().eq('id', productId);
+    if (error) {
+      // Fallback to archive if foreign key constraint prevents hard delete
+      if (error.code === '23503') {
+        await this.archiveProduct(productId, false);
+        return { action: 'archived' };
+      }
+      throw new Error(`Gagal menghapus produk: ${error.message}`);
+    }
+    return { action: 'deleted' };
+  },
+
+  async getProductRecipe(
+    productId: string
+  ): Promise<Array<{ rawMaterialId: string; quantity: number; unit: string }>> {
+    const supabase = createClient();
+    const { data: recipe, error } = await supabase
+      .from('recipes')
+      .select('id, recipe_details(raw_material_id, quantity, unit)')
+      .eq('product_id', productId)
+      .maybeSingle();
+
+    if (error) {
+      throw new Error(`Gagal memuat resep produk: ${error.message}`);
+    }
+    if (!recipe) return [];
+
+    const details = Array.isArray(recipe.recipe_details)
+      ? (recipe.recipe_details as Array<{
+          raw_material_id?: string;
+          quantity?: number;
+          unit?: string;
+        }>)
+      : [];
+
+    return details
+      .filter((d) => d.raw_material_id && Number(d.quantity) > 0)
+      .map((d) => ({
+        rawMaterialId: String(d.raw_material_id),
+        quantity: Number(d.quantity),
+        unit: String(d.unit || 'unit'),
+      }));
+  },
+
+  async saveProductRecipe(
+    productId: string,
+    items: Array<{ rawMaterialId: string; quantity: number }>
+  ): Promise<void> {
+    const supabase = createClient();
+    const cleanItems = items.filter(
+      (i) => i.rawMaterialId.trim() && Number.isFinite(i.quantity) && i.quantity > 0
+    );
+
+    if (cleanItems.length === 0) {
+      const { error } = await supabase.from('recipes').delete().eq('product_id', productId);
+      if (error) {
+        throw new Error(`Gagal menghapus resep produk: ${error.message}`);
+      }
+      return;
+    }
+
+    const { data: matRows, error: matErr } = await supabase
+      .from('raw_materials')
+      .select('id, unit')
+      .in(
+        'id',
+        cleanItems.map((i) => i.rawMaterialId)
+      );
+
+    if (matErr) {
+      throw new Error(`Gagal memverifikasi satuan bahan baku resep: ${matErr.message}`);
+    }
+
+    const unitMap = new Map((matRows || []).map((m) => [String(m.id), String(m.unit || 'unit')]));
+
+    const { data: recipeRow, error: recipeErr } = await supabase
+      .from('recipes')
+      .upsert({ product_id: productId, yield_quantity: 1 }, { onConflict: 'product_id' })
+      .select('id')
+      .single();
+
+    if (recipeErr || !recipeRow) {
+      throw new Error(`Gagal menyimpan header resep: ${recipeErr?.message || 'Error server'}`);
+    }
+
+    const { error: delErr } = await supabase
+      .from('recipe_details')
+      .delete()
+      .eq('recipe_id', recipeRow.id);
+
+    if (delErr) {
+      throw new Error(`Gagal memperbarui detail resep: ${delErr.message}`);
+    }
+
+    const { error: insErr } = await supabase.from('recipe_details').insert(
+      cleanItems.map((item) => ({
+        recipe_id: recipeRow.id,
+        raw_material_id: item.rawMaterialId,
+        quantity: item.quantity,
+        unit: unitMap.get(item.rawMaterialId) || 'unit',
+      }))
+    );
+
+    if (insErr) {
+      throw new Error(`Gagal menyimpan bahan resep: ${insErr.message}`);
+    }
+  },
+
   async listRawMaterials(): Promise<RawMaterialDTO[]> {
     const supabase = createClient();
     const { data, error } = await supabase
@@ -391,14 +518,154 @@ export const ownerService = {
     };
   },
 
+  async listConsolidatedSales(params?: {
+    startDate?: string;
+    endDate?: string;
+  }): Promise<TransactionDTO[]> {
+    const supabase = createClient();
+
+    let posQuery = supabase
+      .from('sales_transactions')
+      .select('*, profiles!sales_transactions_user_id_fkey(full_name), sales_transaction_details(*)')
+      .order('transaction_date', { ascending: false })
+      .limit(100);
+
+    let mktQuery = supabase
+      .from('marketplace_sales')
+      .select('*, marketplace_sale_details(*)')
+      .order('order_date', { ascending: false })
+      .limit(200);
+
+    if (params?.startDate) {
+      posQuery = posQuery.gte('transaction_date', `${params.startDate}T00:00:00`);
+      mktQuery = mktQuery.gte('order_date', `${params.startDate}T00:00:00`);
+    }
+    if (params?.endDate) {
+      posQuery = posQuery.lte('transaction_date', `${params.endDate}T23:59:59`);
+      mktQuery = mktQuery.lte('order_date', `${params.endDate}T23:59:59`);
+    }
+
+    const [posRes, mktRes] = await Promise.all([posQuery, mktQuery]);
+    if (posRes.error) {
+      throw new Error(`Gagal memuat data penjualan POS: ${posRes.error.message}`);
+    }
+
+    const posItems: TransactionDTO[] = (posRes.data || []).map((row) => {
+      const profileObj = Array.isArray(row.profiles) ? row.profiles[0] : row.profiles;
+      const cashierName =
+        profileObj && typeof profileObj === 'object' && 'full_name' in profileObj
+          ? String((profileObj as { full_name?: string }).full_name || 'Kasir')
+          : 'Kasir';
+      const detailRows = Array.isArray(row.sales_transaction_details)
+        ? (row.sales_transaction_details as Array<Record<string, unknown>>)
+        : [];
+      return {
+        id: String(row.id),
+        invoiceNumber: String(row.invoice_number),
+        sessionId: String(row.cashier_session_id),
+        cashierId: String(row.user_id),
+        cashierName,
+        occurredAt: String(row.transaction_date || row.created_at),
+        channel: 'POS',
+        items: detailRows.map((d) => ({
+          productId: String(d.product_id),
+          productName: String(d.product_name),
+          quantity: Number(d.quantity),
+          unitPrice: Number(d.unit_price),
+          subtotal: Number(d.subtotal),
+        })),
+        subtotal: Number(row.subtotal ?? 0),
+        discount: Number(row.discount ?? 0),
+        totalAmount: Number(row.total_amount ?? 0),
+        paymentMethod:
+          row.payment_method === 'qris'
+            ? 'qris'
+            : row.payment_method === 'transfer'
+            ? 'transfer'
+            : 'tunai',
+        amountPaid: Number(row.amount_paid ?? 0),
+        changeAmount: Number(row.change_amount ?? 0),
+        status:
+          row.status === 'cancelled'
+            ? 'cancelled'
+            : row.status === 'refunded'
+            ? 'refunded'
+            : 'completed',
+      };
+    });
+
+    const mktItems: TransactionDTO[] = (mktRes.error ? [] : mktRes.data || []).map((row) => {
+      const detailRows = Array.isArray(row.marketplace_sale_details)
+        ? (row.marketplace_sale_details as Array<Record<string, unknown>>)
+        : [];
+      const platform = normalizePlatformLabel(row.platform);
+      return {
+        id: `mkt-${row.id}`,
+        invoiceNumber: String(row.platform_order_id),
+        sessionId: String(row.import_batch_id || ''),
+        cashierId: '',
+        cashierName: row.customer_name ? String(row.customer_name) : `Impor ${platform}`,
+        occurredAt: String(row.order_date || row.created_at),
+        channel: platform,
+        items: detailRows.map((d, idx) => ({
+          productId: `mkt-item-${idx}`,
+          productName: String(d.product_name || 'Produk Marketplace'),
+          quantity: Number(d.quantity ?? 1),
+          unitPrice: Number(d.unit_price ?? 0),
+          subtotal: Number(d.subtotal ?? 0),
+        })),
+        subtotal: Number(row.gross_amount ?? 0),
+        discount: Number(row.discount_amount ?? 0),
+        totalAmount: Number(row.net_amount ?? 0),
+        paymentMethod: 'transfer',
+        amountPaid: Number(row.net_amount ?? 0),
+        changeAmount: 0,
+        status:
+          row.status === 'cancelled'
+            ? 'cancelled'
+            : row.status === 'refunded'
+            ? 'refunded'
+            : 'completed',
+      };
+    });
+
+    return [...posItems, ...mktItems].sort((a, b) =>
+      b.occurredAt.localeCompare(a.occurredAt)
+    );
+  },
+
   async receivePurchase(input: PurchaseInput): Promise<{ movementId: string }> {
     if (!input.itemId || !Number.isFinite(input.quantity) || input.quantity <= 0 || !input.idempotencyKey) {
-      throw new Error('Item, kuantitas (> 0), dan kunci idempotensi pembelian wajib valid.');
+      throw new Error('Item dan kuantitas (> 0) wajib diisi dengan benar.');
     }
     if (input.itemType !== 'raw_material') {
-      throw new Error(
-        'Penerimaan pembelian langsung saat ini mendukung item Bahan Baku. Untuk stok Produk Jadi, gunakan Catat Produksi atau Penyesuaian Stok.'
-      );
+      const supplierNote = input.supplierName?.trim()
+        ? `Pembelian produk jadi (Supplier: ${input.supplierName.trim()})`
+        : 'Pembelian produk jadi (Retail)';
+      const adj = await this.adjustStock({
+        itemType: 'finished_good',
+        itemId: input.itemId,
+        delta: input.quantity,
+        reason: supplierNote,
+        idempotencyKey: input.idempotencyKey,
+      });
+
+      if (
+        input.paymentStatus === 'paid' &&
+        input.unitCost !== null &&
+        Number.isFinite(input.unitCost) &&
+        input.unitCost > 0
+      ) {
+        await this.createExpense({
+          category: 'bahan_baku',
+          paymentMethod: input.paymentMethod ?? 'cash',
+          amount: Math.round(input.quantity * input.unitCost),
+          expenseDate: input.purchaseDate || toLocalIsoDate(new Date()),
+          description: `${supplierNote} — ${input.quantity} unit`,
+          idempotencyKey: `${input.idempotencyKey}-exp`,
+        });
+      }
+      return adj;
     }
 
     const supabase = createClient();
@@ -484,7 +751,7 @@ export const ownerService = {
 
   async adjustStock(input: StockAdjustmentInput): Promise<{ movementId: string }> {
     if (!input.itemId || !Number.isFinite(input.delta) || input.delta === 0 || !input.reason.trim() || !input.idempotencyKey) {
-      throw new Error('Item, selisih perubahan (!= 0), alasan, dan kunci idempotensi penyesuaian wajib diisi.');
+      throw new Error('Item, selisih perubahan (tidak 0), dan alasan penyesuaian wajib diisi.');
     }
 
     const supabase = createClient();
@@ -793,7 +1060,7 @@ export const ownerService = {
 
   async commitMarketplaceImport(previewId: string, idempotencyKey: string): Promise<{ batchId: string }> {
     if (!previewId.trim() || !idempotencyKey.trim()) {
-      throw new Error('ID pratinjau dan kunci idempotensi impor wajib tersedia.');
+      throw new Error('Data pratinjau tidak valid. Silakan muat ulang pratinjau.');
     }
     const cached = previewCache.get(previewId);
     if (!cached) {
@@ -876,7 +1143,7 @@ export const ownerService = {
     const supabase = createClient();
     const { data: existing } = await supabase.from('business_profiles').select('id').limit(1).maybeSingle();
     if (!existing) {
-      throw new Error('BACKEND REQUIRED: Tabel business_profiles kosong atau belum dapat ditulis.');
+      throw new Error('Data profil usaha belum tersedia untuk diperbarui.');
     }
 
     const normalizeUrl = (val?: string) => {

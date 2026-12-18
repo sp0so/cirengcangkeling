@@ -14,7 +14,7 @@ import { Button, IconButton } from '../../../components/ui/Button';
 import { Input, Select } from '../../../components/ui/Input';
 import { Badge, StatusBadge } from '../../../components/ui/Badge';
 import { DataTable, type Column } from '../../../components/ui/Table';
-import { Dialog } from '../../../components/ui/Dialog';
+import { Dialog, ConfirmDialog } from '../../../components/ui/Dialog';
 import { EmptyState, ErrorState } from '../../../components/feedback/StateView';
 import {
   IconCheck,
@@ -67,6 +67,9 @@ export default function OwnerProductsPage() {
   );
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [recipeLoading, setRecipeLoading] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<ProductDTO | null>(null);
+  const [deleteLoading, setDeleteLoading] = useState(false);
   const imageObjectUrls = useRef<string[]>([]);
 
   useEffect(
@@ -160,10 +163,30 @@ export default function OwnerProductsPage() {
     setImageUrl(product.imageUrl);
     setIsActive(product.isActive);
     setIsFeatured(Boolean(product.isFeatured));
-    setShowRecipeSection(false);
+    setShowRecipeSection(Boolean(product.hasRecipe));
     setRecipeRows([]);
     setFormError(null);
     setModalOpen(true);
+
+    if (!isDevPreview && product.hasRecipe) {
+      setRecipeLoading(true);
+      ownerService
+        .getProductRecipe(product.id)
+        .then((items) => {
+          setRecipeRows(
+            items.map((item) => ({
+              rawMaterialId: item.rawMaterialId,
+              quantity: String(item.quantity),
+            }))
+          );
+        })
+        .catch(() => {
+          setRecipeRows([]);
+        })
+        .finally(() => {
+          setRecipeLoading(false);
+        });
+    }
   };
 
   const handleUploadImageFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -226,10 +249,23 @@ export default function OwnerProductsPage() {
     setFormError(null);
 
     if (showRecipeSection && recipeRows.length > 0) {
-      setFormError(
-        'BACKEND REQUIRED: Penyimpanan/pembaruan resep standar dalam modal produk belum terhubung ke endpoint resep. Simpan produk tanpa resep atau lengkapi endpoint resep.'
-      );
-      return;
+      const seenMaterials = new Set<string>();
+      for (const row of recipeRows) {
+        if (!row.rawMaterialId) {
+          setFormError('Pilih bahan baku untuk setiap baris resep.');
+          return;
+        }
+        if (seenMaterials.has(row.rawMaterialId)) {
+          setFormError('Bahan baku pada resep tidak boleh duplikat.');
+          return;
+        }
+        seenMaterials.add(row.rawMaterialId);
+        const qty = Number(row.quantity);
+        if (!Number.isFinite(qty) || qty <= 0) {
+          setFormError('Takaran bahan baku resep harus lebih besar dari 0.');
+          return;
+        }
+      }
     }
 
     if (isDevPreview) {
@@ -277,7 +313,7 @@ export default function OwnerProductsPage() {
         imageUrl,
         isActive,
         isFeatured,
-        hasRecipe: editing?.hasRecipe ?? false,
+        hasRecipe: showRecipeSection ? recipeRows.length > 0 : (editing?.hasRecipe ?? false),
       };
 
       setProducts((current) => upsertSandboxProduct(current, sandboxProduct));
@@ -288,7 +324,7 @@ export default function OwnerProductsPage() {
 
     setSaving(true);
     try {
-      await ownerService.saveProduct({
+      const saved = await ownerService.saveProduct({
         id: editing?.id,
         sku,
         name,
@@ -300,6 +336,17 @@ export default function OwnerProductsPage() {
         isActive,
         isFeatured,
       });
+      if (showRecipeSection || editing?.hasRecipe) {
+        await ownerService.saveProductRecipe(
+          saved.id,
+          showRecipeSection
+            ? recipeRows.map((r) => ({
+                rawMaterialId: r.rawMaterialId,
+                quantity: Number(r.quantity),
+              }))
+            : []
+        );
+      }
       showToast(
         editing ? 'Produk berhasil diperbarui.' : 'Produk baru berhasil ditambahkan.',
         'success'
@@ -310,6 +357,33 @@ export default function OwnerProductsPage() {
       setFormError(err instanceof Error ? err.message : 'Gagal menyimpan produk.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || deleteLoading) return;
+    if (isDevPreview) {
+      setProducts((current) => current.filter((item) => item.id !== deleteTarget.id));
+      showToast(`${deleteTarget.name} dihapus pada simulasi lokal.`, 'info');
+      setDeleteTarget(null);
+      return;
+    }
+
+    setDeleteLoading(true);
+    try {
+      const res = await ownerService.deleteOrArchiveProduct(deleteTarget.id);
+      showToast(
+        res.action === 'deleted'
+          ? `${deleteTarget.name} berhasil dihapus.`
+          : `${deleteTarget.name} memiliki riwayat transaksi sehingga diarsipkan.`,
+        'success'
+      );
+      setDeleteTarget(null);
+      await loadData();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal menghapus produk.', 'error');
+    } finally {
+      setDeleteLoading(false);
     }
   };
 
@@ -420,15 +494,27 @@ export default function OwnerProductsPage() {
           >
             <IconEdit size={15} />
           </IconButton>
-          <IconButton
-            variant="outline"
-            size="sm"
-            label={row.isActive ? `Arsipkan ${row.name}` : `Aktifkan ${row.name}`}
-            title={row.isActive ? 'Arsipkan produk' : 'Aktifkan kembali produk'}
-            onClick={() => handleToggleActive(row)}
-          >
-            {row.isActive ? <IconTrash size={15} /> : <IconCheck size={15} />}
-          </IconButton>
+          {row.isActive ? (
+            <IconButton
+              variant="outline"
+              size="sm"
+              label={`Hapus atau arsipkan ${row.name}`}
+              title="Hapus / Arsipkan produk"
+              onClick={() => setDeleteTarget(row)}
+            >
+              <IconTrash size={15} />
+            </IconButton>
+          ) : (
+            <IconButton
+              variant="outline"
+              size="sm"
+              label={`Aktifkan ${row.name}`}
+              title="Aktifkan kembali produk"
+              onClick={() => handleToggleActive(row)}
+            >
+              <IconCheck size={15} />
+            </IconButton>
+          )}
         </div>
       ),
     },
@@ -676,12 +762,14 @@ export default function OwnerProductsPage() {
 
             {showRecipeSection && (
               <div className="flex flex-col gap-2.5 pt-2 border-t border-[#EAD7E8]">
-                {recipeRows.length === 0 && (
+                {recipeLoading ? (
+                  <p className="text-xs text-[#6B5A68] py-2">Memuat komposisi resep tersimpan...</p>
+                ) : recipeRows.length === 0 ? (
                   <EmptyState
                     title="Belum Ada Baris Resep"
                     description="Klik Tambah Bahan untuk menyusun estimasi komposisi bahan baku."
                   />
-                )}
+                ) : null}
                 {recipeRows.map((row, idx) => (
                   <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
                     <div className="sm:col-span-7">
@@ -755,6 +843,17 @@ export default function OwnerProductsPage() {
           </div>
         </form>
       </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleConfirmDelete}
+        loading={deleteLoading}
+        tone="danger"
+        title={deleteTarget ? `Hapus / Arsipkan ${deleteTarget.name}?` : 'Hapus Produk'}
+        message="Produk yang belum memiliki riwayat transaksi akan dihapus permanen. Produk yang sudah pernah terjual atau diproduksi akan diarsipkan secara otomatis agar riwayat tetap terjaga."
+        confirmLabel="Ya, Lanjutkan"
+      />
     </div>
   );
 }

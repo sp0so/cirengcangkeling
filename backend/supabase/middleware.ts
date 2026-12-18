@@ -83,5 +83,31 @@ export async function updateSession(request: NextRequest) {
     }
   }
 
+  // Prevent Owner from entering Cashier mode while a cashier shift is active
+  if (user && pathname.startsWith("/kasir")) {
+    const { data: profile } = await supabase
+      .from("profiles")
+      .select("role, is_active")
+      .eq("id", user.id)
+      .single();
+
+    if (profile?.role === "owner") {
+      const { data: activeShift } = await supabase
+        .from("cashier_sessions")
+        .select("id, user_id")
+        .eq("status", "active")
+        .neq("user_id", user.id)
+        .limit(1)
+        .maybeSingle();
+
+      if (activeShift) {
+        const dashUrl = request.nextUrl.clone();
+        dashUrl.pathname = "/dashboard";
+        dashUrl.searchParams.set("blocked", "kasir_shift_active");
+        return NextResponse.redirect(dashUrl);
+      }
+    }
+  }
+
   return supabaseResponse;
 }

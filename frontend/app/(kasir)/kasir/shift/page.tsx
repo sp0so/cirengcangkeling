@@ -75,7 +75,7 @@ export default function CashierShiftPage() {
     e.preventDefault();
     if (openingLoading) return;
     if (isDevPreview) {
-      showToast('Mode pratinjau tidak membuka shift nyata di server.', 'warning');
+      showToast('Mode pratinjau tidak membuka shift secara permanen.', 'warning');
       return;
     }
     const parsedOpeningCash = Number(openingCash);
@@ -104,7 +104,7 @@ export default function CashierShiftPage() {
     e.preventDefault();
     if (!activeShift || closingLoading) return;
     if (isDevPreview) {
-      showToast('Mode pratinjau tidak menutup shift nyata di server.', 'warning');
+      showToast('Mode pratinjau tidak menutup shift secara permanen.', 'warning');
       return;
     }
     const parsedActualCash = Number(actualCash);

@@ -294,6 +294,19 @@ export const cashierService = {
       throw new Error('Sesi autentikasi tidak ditemukan. Silakan login kembali.');
     }
 
+    const { data: sessionRow } = await supabase
+      .from('cashier_sessions')
+      .select('id, user_id, status')
+      .eq('id', input.sessionId)
+      .maybeSingle();
+
+    if (!sessionRow || sessionRow.status !== 'active') {
+      throw new Error('Shift kasir tidak aktif. Buka shift terlebih dahulu sebelum melakukan transaksi.');
+    }
+    if (sessionRow.user_id !== userRes.user.id) {
+      throw new Error('Transaksi ditolak: shift kasir yang sedang aktif dimiliki oleh akun lain.');
+    }
+
     // Re-query authoritative active product prices immediately before checkout RPC
     const productIds = input.items.map((item) => item.productId);
     const { data: products, error: prodError } = await supabase

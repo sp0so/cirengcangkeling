@@ -2,10 +2,13 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { getSandboxScreen, getSandboxScreenForPath } from '../../lib/devSandbox';
 import { useIsolatedSandboxPreview } from '../../lib/useIsolatedSandboxPreview';
 import { ownerService } from '@backend/services/ownerService';
-import type { OwnerDashboardDTO } from '../../lib/contracts';
+import { cashierService } from '@backend/services/cashierService';
+import type { OwnerDashboardDTO, ShiftDTO } from '../../lib/contracts';
+import { useSessionAndToast } from '../../lib/state/SessionContext';
 import { formatCurrency, formatNumber } from '../../lib/formatters';
 import { Card, KpiCard } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
@@ -24,11 +27,20 @@ import {
 
 export default function OwnerDashboardPage() {
   const isDevPreview = useIsolatedSandboxPreview();
+  const searchParams = useSearchParams();
+  const { session, showToast } = useSessionAndToast();
 
   const [data, setData] = useState<OwnerDashboardDTO | null>(null);
+  const [activeCashierShift, setActiveCashierShift] = useState<ShiftDTO | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (searchParams.get('blocked') === 'kasir_shift_active') {
+      showToast('Mode kasir tidak dapat dibuka karena ada akun kasir yang sedang aktif melakukan shift.', 'warning');
+    }
+  }, [searchParams, showToast]);
 
   const loadDashboard = useCallback(async () => {
     setLoading(true);
@@ -42,8 +54,12 @@ export default function OwnerDashboardPage() {
     }
 
     try {
-      const overview = await ownerService.getDashboardOverview();
+      const [overview, shift] = await Promise.all([
+        ownerService.getDashboardOverview(),
+        cashierService.getActiveShift().catch(() => null),
+      ]);
       setData(overview);
+      setActiveCashierShift(shift);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : 'Gagal memuat ringkasan dashboard usaha.'
@@ -68,6 +84,13 @@ export default function OwnerDashboardPage() {
 
   const lowStockCount =
     (data?.lowStockProducts.length ?? 0) + (data?.lowStockMaterials.length ?? 0);
+
+  const isCashierShiftLockActive = Boolean(
+    !isDevPreview &&
+      activeCashierShift &&
+      session?.id &&
+      activeCashierShift.cashierId !== session.id
+  );
 
   const maxTrendValue = Math.max(
     ...(data?.salesTrend7d.map((pt) => pt.totalSales) ?? [0]),
@@ -96,15 +119,27 @@ export default function OwnerDashboardPage() {
           >
             Muat Ulang
           </Button>
-          <Link href={withPreview('/kasir/pos')}>
+          {isCashierShiftLockActive ? (
             <Button
               variant="primary"
               size="md"
+              disabled
+              title={`Shift kasir (${activeCashierShift?.cashierName || 'Kasir'}) sedang aktif`}
               leftIcon={<IconPOS size={16} aria-hidden="true" />}
             >
-              Akses POS Internal
+              POS Sedang Dipakai Kasir
             </Button>
-          </Link>
+          ) : (
+            <Link href={withPreview('/kasir/pos')}>
+              <Button
+                variant="primary"
+                size="md"
+                leftIcon={<IconPOS size={16} aria-hidden="true" />}
+              >
+                Akses POS Internal
+              </Button>
+            </Link>
+          )}
         </div>
       </div>
 
