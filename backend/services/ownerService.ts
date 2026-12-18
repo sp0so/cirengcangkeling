@@ -1,6 +1,7 @@
 import { createClient } from '@backend/supabase/client';
 import type { MarketplaceOrderRecord } from '@backend/core/marketplaceParser';
-import { formatSequentialCode } from '@/app/lib/calculations';
+import { mapTransactionRow } from '@backend/services/cashierService';
+import { getJakartaDateString } from '@/app/lib/formatters';
 import { INITIAL_FIGMA_BUSINESS_PROFILE } from '@/app/lib/contracts/initialFigmaProfile';
 import type {
   BusinessProfileSettingsDTO,
@@ -29,6 +30,7 @@ import type {
 } from '@/app/lib/contracts';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function isUuid(value: string | null | undefined): value is string {
   return typeof value === 'string' && UUID_RE.test(value.trim());
@@ -55,10 +57,7 @@ interface CachedImportPreview {
 const previewCache = new Map<string, CachedImportPreview>();
 
 function toLocalIsoDate(date: Date): string {
-  const yyyy = date.getFullYear();
-  const mm = String(date.getMonth() + 1).padStart(2, '0');
-  const dd = String(date.getDate()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd}`;
+  return getJakartaDateString(date);
 }
 
 export const ownerService = {
@@ -229,11 +228,14 @@ export const ownerService = {
   },
 
   async saveProduct(input: ProductSaveInput): Promise<ProductDTO> {
-    if (!input.name.trim() || !input.sku.trim()) {
-      throw new Error('SKU dan nama produk wajib diisi.');
+    if (!input.name.trim() || !input.sku.trim() || !input.unit.trim()) {
+      throw new Error('SKU, nama produk, dan satuan wajib diisi.');
     }
     if (!Number.isFinite(input.sellingPrice) || input.sellingPrice < 0) {
       throw new Error('Harga jual harus bernilai 0 atau lebih.');
+    }
+    if (!Number.isFinite(input.minStock) || input.minStock < 0) {
+      throw new Error('Batas stok minimum harus bernilai 0 atau lebih.');
     }
 
     const resolvedCategoryId = isUuid(input.categoryId) ? input.categoryId.trim() : null;
@@ -246,8 +248,8 @@ export const ownerService = {
           name: input.name.trim(),
           category_id: resolvedCategoryId,
           selling_price: input.sellingPrice,
-          unit: input.unit.trim() || 'porsi',
-          min_stock: Math.max(0, Math.round(input.minStock)),
+          unit: input.unit.trim(),
+          min_stock: Math.round(input.minStock),
           image_url: input.imageUrl?.trim() || null,
           is_active: input.isActive,
           is_featured: Boolean(input.isFeatured),
@@ -263,9 +265,9 @@ export const ownerService = {
         name: input.name.trim(),
         category_id: resolvedCategoryId,
         selling_price: input.sellingPrice,
-        unit: input.unit.trim() || 'porsi',
+        unit: input.unit.trim(),
         stock: 0,
-        min_stock: Math.max(0, Math.round(input.minStock)),
+        min_stock: Math.round(input.minStock),
         image_url: input.imageUrl?.trim() || null,
         is_active: input.isActive,
         is_featured: Boolean(input.isFeatured),
@@ -550,49 +552,9 @@ export const ownerService = {
       throw new Error(`Gagal memuat data penjualan POS: ${posRes.error.message}`);
     }
 
-    const posItems: TransactionDTO[] = (posRes.data || []).map((row) => {
-      const profileObj = Array.isArray(row.profiles) ? row.profiles[0] : row.profiles;
-      const cashierName =
-        profileObj && typeof profileObj === 'object' && 'full_name' in profileObj
-          ? String((profileObj as { full_name?: string }).full_name || 'Kasir')
-          : 'Kasir';
-      const detailRows = Array.isArray(row.sales_transaction_details)
-        ? (row.sales_transaction_details as Array<Record<string, unknown>>)
-        : [];
-      return {
-        id: String(row.id),
-        invoiceNumber: String(row.invoice_number),
-        sessionId: String(row.cashier_session_id),
-        cashierId: String(row.user_id),
-        cashierName,
-        occurredAt: String(row.transaction_date || row.created_at),
-        channel: 'POS',
-        items: detailRows.map((d) => ({
-          productId: String(d.product_id),
-          productName: String(d.product_name),
-          quantity: Number(d.quantity),
-          unitPrice: Number(d.unit_price),
-          subtotal: Number(d.subtotal),
-        })),
-        subtotal: Number(row.subtotal ?? 0),
-        discount: Number(row.discount ?? 0),
-        totalAmount: Number(row.total_amount ?? 0),
-        paymentMethod:
-          row.payment_method === 'qris'
-            ? 'qris'
-            : row.payment_method === 'transfer'
-            ? 'transfer'
-            : 'tunai',
-        amountPaid: Number(row.amount_paid ?? 0),
-        changeAmount: Number(row.change_amount ?? 0),
-        status:
-          row.status === 'cancelled'
-            ? 'cancelled'
-            : row.status === 'refunded'
-            ? 'refunded'
-            : 'completed',
-      };
-    });
+    const posItems: TransactionDTO[] = (posRes.data || []).map((row) =>
+      mapTransactionRow(row as Record<string, unknown>)
+    );
 
     const mktItems: TransactionDTO[] = (mktRes.error ? [] : mktRes.data || []).map((row) => {
       const detailRows = Array.isArray(row.marketplace_sale_details)
@@ -904,13 +866,36 @@ export const ownerService = {
       throw new Error('Sesi autentikasi berakhir.');
     }
 
-    const dateKey = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    const expenseCode = formatSequentialCode(
-      'EXP',
-      dateKey,
-      Math.floor(Date.now() % 10000),
-      4
-    );
+    const dateKey = getJakartaDateString(new Date()).replace(/-/g, '');
+    const keyPart = input.idempotencyKey
+      ? input.idempotencyKey.replace(/[^a-zA-Z0-9]/g, '').slice(-8)
+      : '';
+    const randomPart =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID().replace(/-/g, '').slice(0, 6).toUpperCase()
+        : String(Math.floor(Date.now() % 100000)).padStart(5, '0');
+    const expenseCode = `EXP-${dateKey}-${keyPart || randomPart}`;
+
+    if (input.idempotencyKey) {
+      const { data: existingExp } = await supabase
+        .from('expenses')
+        .select('*')
+        .eq('expense_code', expenseCode)
+        .maybeSingle();
+
+      if (existingExp) {
+        return {
+          id: existingExp.id,
+          code: existingExp.expense_code,
+          category: existingExp.category,
+          amount: Number(existingExp.amount),
+          paymentMethod: existingExp.payment_method === 'transfer' ? 'transfer' : 'cash',
+          expenseDate: String(existingExp.expense_date),
+          description: existingExp.description,
+          actorName: 'Owner',
+        };
+      }
+    }
 
     const { data, error } = await supabase
       .from('expenses')
@@ -1208,8 +1193,8 @@ export const ownerService = {
     email: string;
     password: string;
   }): Promise<UserSession> {
-    if (!input.fullName.trim() || !input.email.trim() || input.password.length < 8) {
-      throw new Error('Nama lengkap, email valid, dan kata sandi minimal 8 karakter wajib diisi.');
+    if (!input.fullName.trim() || !EMAIL_RE.test(input.email.trim()) || input.password.length < 8) {
+      throw new Error('Nama lengkap, format email valid, dan kata sandi minimal 8 karakter wajib diisi.');
     }
 
     const res = await fetch('/api/staff', {
