@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useIsolatedSandboxPreview } from '../../lib/useIsolatedSandboxPreview';
+import { ownerService } from '@backend/services/ownerService';
 import { cashierService } from '@backend/services/cashierService';
 import type { ShiftDTO, TransactionDTO } from '../../lib/contracts';
 import { formatCurrency, formatDateTime, formatNumber } from '../../lib/formatters';
@@ -53,11 +54,11 @@ export default function OwnerSalesPage() {
     }
 
     try {
-      const [txRes, shRes] = await Promise.all([
-        cashierService.listTransactions(),
+      const [consolidatedSales, shRes] = await Promise.all([
+        ownerService.listConsolidatedSales(),
         cashierService.listShiftHistory(),
       ]);
-      setTransactions(txRes.items);
+      setTransactions(consolidatedSales);
       setShifts(shRes.items);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal memuat data penjualan.');
@@ -95,7 +96,7 @@ export default function OwnerSalesPage() {
     setForceError(null);
 
     if (process.env.NODE_ENV === 'development' && isDevPreview) {
-      setForceError('Mode pratinjau tidak mengeksekusi penutupan shift di database.');
+      setForceError('Mode pratinjau tidak mengeksekusi penutupan shift secara permanen.');
       return;
     }
     if (!forceReason.trim()) {

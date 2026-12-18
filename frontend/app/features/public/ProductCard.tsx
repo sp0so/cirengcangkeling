@@ -13,10 +13,12 @@ export function PublicProductCard({
   product,
   onOrder,
   onInspect,
+  priority = false,
 }: {
   product: PublicProduct;
   onOrder: (product: PublicProduct) => void;
   onInspect?: (product: PublicProduct) => void;
+  priority?: boolean;
 }) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const imgSrc =
@@ -29,21 +31,36 @@ export function PublicProductCard({
       whileHover={hoverScale.card}
       className="public-product-card rounded-[24px] border border-[#DFC8DD] bg-[#FEFEFE]/95 p-4 shadow-[0_4px_12px_rgba(87,33,84,0.08)] flex flex-col gap-3 h-full"
     >
-      <div
-        onClick={onInspect ? () => onInspect(product) : undefined}
-        className={`relative w-full aspect-[4/3] overflow-hidden rounded-[16px] bg-[#F6ECF5] ${
-          onInspect ? 'cursor-pointer' : ''
-        }`}
-      >
-        <Image
-          src={imgSrc}
-          alt={product.name}
-          fill
-          sizes="(max-width: 768px) 100vw, (max-width: 1024px) 50vw, 33vw"
-          onError={() => setFailedSrc(product.imageUrl)}
-          className="object-cover transition-transform duration-300 ease-out hover:scale-[1.03]"
-        />
-      </div>
+      {onInspect ? (
+        <button
+          type="button"
+          onClick={() => onInspect(product)}
+          aria-label={`Lihat detail ${product.name}`}
+          className="cc-focus-ring relative w-full aspect-[4/3] overflow-hidden rounded-[16px] bg-[#F6ECF5] cursor-pointer text-left"
+        >
+          <Image
+            src={imgSrc}
+            alt={product.name}
+            fill
+            priority={priority}
+            sizes="(max-width: 768px) 100vw, (max-width: 1024px) 50vw, 33vw"
+            onError={() => setFailedSrc(product.imageUrl)}
+            className="object-cover transition-transform duration-300 ease-out hover:scale-[1.03]"
+          />
+        </button>
+      ) : (
+        <div className="relative w-full aspect-[4/3] overflow-hidden rounded-[16px] bg-[#F6ECF5]">
+          <Image
+            src={imgSrc}
+            alt={product.name}
+            fill
+            priority={priority}
+            sizes="(max-width: 768px) 100vw, (max-width: 1024px) 50vw, 33vw"
+            onError={() => setFailedSrc(product.imageUrl)}
+            className="object-cover transition-transform duration-300 ease-out hover:scale-[1.03]"
+          />
+        </div>
+      )}
 
       <div className="flex items-center justify-between gap-2 pt-1">
         <Badge tone={isFrozen ? 'secondary' : 'primary'}>{product.category}</Badge>

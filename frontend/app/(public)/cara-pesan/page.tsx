@@ -81,7 +81,7 @@ export default function CaraPesanPage() {
           className="text-2xl sm:text-[32px] font-bold leading-10 tracking-[-0.25px]"
         />
         <p className="text-sm text-[#F6ECF5] max-w-2xl leading-relaxed">
-          Pemesanan Cireng Cangkeling dilakukan melalui kanal eksternal resmi berikut. Tautan dan detail kontak yang belum terverifikasi ditandai sebagai placeholder.
+          Pemesanan Cireng Cangkeling dilakukan melalui saluran resmi berikut.
         </p>
       </section>
 
@@ -111,7 +111,7 @@ export default function CaraPesanPage() {
                     <span className="h-12 w-12 rounded-[12px] bg-[#F6ECF5] text-[#7D3578] inline-flex items-center justify-center">
                       <ChannelCardIcon platform={item.platform} />
                     </span>
-                    {!hasUrl && <Badge tone="neutral">Belum Terverifikasi</Badge>}
+                    {!hasUrl && <Badge tone="neutral">Segera Hadir</Badge>}
                   </div>
                   <h3 className="text-lg font-semibold text-[#231821]">{item.platform}</h3>
                   <p className="text-sm text-[#50434D] leading-relaxed">{item.description}</p>

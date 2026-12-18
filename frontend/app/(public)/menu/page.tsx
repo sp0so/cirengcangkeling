@@ -63,7 +63,7 @@ function MenuProdukContent() {
       setError(
         err instanceof Error
           ? err.message
-          : 'Daftar menu belum dapat dimuat dari server.'
+          : 'Daftar menu belum dapat dimuat saat ini. Silakan coba lagi.'
       );
     } finally {
       setLoading(false);
@@ -166,10 +166,11 @@ function MenuProdukContent() {
           staggerSelector=".public-product-card"
           className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6"
         >
-          {filteredProducts.map((product) => (
+          {filteredProducts.map((product, idx) => (
             <PublicProductCard
               key={product.id}
               product={product}
+              priority={idx < 3}
               onOrder={(p) => setOrderProduct(p)}
               onInspect={(p) => setDetailProduct(p)}
             />

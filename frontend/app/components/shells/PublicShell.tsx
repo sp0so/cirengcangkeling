@@ -57,10 +57,15 @@ export function PublicShell({
   const displaySlogan = liveProfile?.slogan || slogan;
   const displayAddress = liveProfile?.address || address;
   const displayHours = liveProfile?.hours || hours;
-  const isPlaceholderData = liveProfile ? liveProfile.isPlaceholderData : true;
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FAF5FA] text-[#231821]">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-[12px] focus:bg-[#572154] focus:px-4 focus:py-2.5 focus:text-xs focus:font-semibold focus:text-[#FEFEFE] focus:shadow-lg"
+      >
+        Lewati ke konten utama
+      </a>
       <div className="w-full max-w-[1320px] mx-auto px-4 sm:px-6 py-4 sm:py-6 flex-1 flex flex-col gap-8">
         {/* Floating Glass Navbar */}
         <header className="sticky top-4 z-40 rounded-[24px] glass-strong px-4 sm:px-6 py-3 flex items-center justify-between gap-4">
@@ -218,7 +223,7 @@ export function PublicShell({
         </AnimatePresence>
 
         {/* Page Content */}
-        <main className="flex-1 flex flex-col gap-10">
+        <main id="main-content" className="flex-1 flex flex-col gap-10">
           <PageTransitionSurface className="flex flex-col gap-10">
             {children}
           </PageTransitionSurface>
@@ -280,7 +285,6 @@ export function PublicShell({
 
           <div className="pt-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs text-[#E9CFE7]">
             <p>© 2026 {displayName}. Seluruh hak cipta dilindungi.</p>
-            {isPlaceholderData && <p>Sebagian informasi kontak/alamat menunggu verifikasi Owner</p>}
           </div>
         </footer>
       </div>

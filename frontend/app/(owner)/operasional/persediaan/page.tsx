@@ -136,18 +136,57 @@ export default function OwnerInventoryPage() {
     setPurchaseOpen(true);
   };
 
+  const loadRecipeForProduction = useCallback(
+    async (productId: string, outputQty: number) => {
+      const target = products.find((p) => p.id === productId);
+      if (!target?.hasRecipe || isDevPreview) {
+        setProdMaterials(
+          materials[0]
+            ? [{ rowKey: createIdempotencyKey('mat'), rawMaterialId: materials[0].id, actualQuantity: '2' }]
+            : []
+        );
+        return;
+      }
+
+      try {
+        const recipeItems = await ownerService.getProductRecipe(productId);
+        if (recipeItems.length > 0) {
+          const multiplier = Number.isFinite(outputQty) && outputQty > 0 ? outputQty : 1;
+          setProdMaterials(
+            recipeItems.map((item) => ({
+              rowKey: createIdempotencyKey('mat'),
+              rawMaterialId: item.rawMaterialId,
+              actualQuantity: String(Number((item.quantity * multiplier).toFixed(3))),
+            }))
+          );
+          return;
+        }
+      } catch {
+        // Fallback to manual entry if recipe fetch fails
+      }
+
+      setProdMaterials(
+        materials[0]
+          ? [{ rowKey: createIdempotencyKey('mat'), rawMaterialId: materials[0].id, actualQuantity: '2' }]
+          : []
+      );
+    },
+    [products, materials, isDevPreview]
+  );
+
   const openProductionModal = () => {
-    setProdProductId(products[0]?.id || '');
+    const defaultProdId = products[0]?.id || '';
+    setProdProductId(defaultProdId);
     setProdActualOutput('20');
-    setProdMaterials(
-      materials[0]
-        ? [{ rowKey: createIdempotencyKey('mat'), rawMaterialId: materials[0].id, actualQuantity: '2' }]
-        : []
-    );
     setProdNotes('');
     setProdIdempotency(createIdempotencyKey('prd'));
     setProdError(null);
     setProductionOpen(true);
+    if (defaultProdId) {
+      void loadRecipeForProduction(defaultProdId, 20);
+    } else {
+      setProdMaterials([]);
+    }
   };
 
   const openAdjustModal = () => {
@@ -652,7 +691,11 @@ export default function OwnerInventoryPage() {
               label="Produk Jadi yang Diproduksi"
               value={prodProductId}
               placeholder={products.length === 0 ? 'Belum ada produk aktif' : 'Pilih produk...'}
-              onChange={(e) => setProdProductId(e.target.value)}
+              onChange={(e) => {
+                const nextProdId = e.target.value;
+                setProdProductId(nextProdId);
+                void loadRecipeForProduction(nextProdId, Number(prodActualOutput) || 1);
+              }}
               options={products.map((p) => ({
                 value: p.id,
                 label: `${p.name}${p.hasRecipe ? ' (Punya Resep)' : ' (Tanpa Resep)'}`,

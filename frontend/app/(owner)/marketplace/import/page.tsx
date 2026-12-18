@@ -159,7 +159,7 @@ export default function OwnerMarketplaceImportPage() {
     if (!preview || commitLoading) return;
     setImportError(null);
     if (isDevPreview) {
-      setImportError('Commit impor dinonaktifkan di sandbox; batch tidak disimpan ke database.');
+      setImportError('Penyimpanan laporan dinonaktifkan pada mode pratinjau.');
       return;
     }
 
@@ -169,7 +169,7 @@ export default function OwnerMarketplaceImportPage() {
         preview.previewId,
         commitIdempotency || `mkt-${Date.now()}`
       );
-      showToast('Batch impor berhasil disimpan ke database.', 'success');
+      showToast('Data laporan marketplace berhasil disimpan.', 'success');
       setPreview(null);
       setSelectedFiles([]);
       setPlatformOverrides({});
@@ -397,7 +397,7 @@ export default function OwnerMarketplaceImportPage() {
                       type="button"
                       aria-label={`Hapus file ${file.name}`}
                       onClick={() => handleRemoveFile(idx)}
-                      className="text-[#6B5A68] hover:text-[#BA1A1A] cursor-pointer"
+                      className="cc-focus-ring min-h-[28px] min-w-[28px] inline-flex items-center justify-center rounded-full text-[#6B5A68] hover:text-[#BA1A1A] hover:bg-[#FCE8E6] cursor-pointer"
                     >
                       <IconClose size={13} />
                     </button>
@@ -559,11 +559,11 @@ export default function OwnerMarketplaceImportPage() {
                   size="md"
                   disabled={preview.counts.valid === 0 || hasUncertainFiles}
                   loading={commitLoading}
-                  loadingText="Menyimpan Batch..."
+                  loadingText="Menyimpan..."
                   onClick={handleCommitBatch}
                   leftIcon={<IconCheckCircle size={16} />}
                 >
-                  Konfirmasi & Simpan Batch Impor
+                  Konfirmasi & Simpan Laporan
                 </Button>
               </div>
 
@@ -609,8 +609,8 @@ export default function OwnerMarketplaceImportPage() {
               data={chronologicalBatches}
               rowKey={(r) => r.id}
               loading={loadingBatches}
-              emptyTitle="Belum Ada Batch Terkonsolidasi"
-              emptyDescription="Unggah batch impor pertama pada tab Unggah & Pratinjau."
+              emptyTitle="Belum Ada Laporan Terkonsolidasi"
+              emptyDescription="Unggah laporan pertama pada tab Unggah & Pratinjau."
             />
           )}
         </div>
@@ -628,7 +628,7 @@ export default function OwnerMarketplaceImportPage() {
           rowKey={(r) => r.id}
           loading={loadingBatches}
           emptyTitle="Riwayat Impor Masih Kosong"
-          emptyDescription="Batch unggahan yang telah di-commit ke database akan tercatat di sini."
+          emptyDescription="Laporan yang telah disimpan akan tercatat di sini."
         />
       )}
     </div>

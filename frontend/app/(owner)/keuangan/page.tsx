@@ -89,7 +89,7 @@ export default function OwnerFinancePage() {
     setFormError(null);
 
     if (process.env.NODE_ENV === 'development' && isDevPreview) {
-      setFormError('Mode pratinjau tidak menyimpan transaksi pengeluaran ke database.');
+      setFormError('Mode pratinjau tidak menyimpan transaksi pengeluaran secara permanen.');
       return;
     }
 

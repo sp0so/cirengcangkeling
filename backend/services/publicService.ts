@@ -92,7 +92,7 @@ export const publicService = {
       .order('name', { ascending: true });
 
     if (error) {
-      throw new Error('Katalog produk publik belum dapat dimuat dari server.');
+      throw new Error('Katalog produk belum dapat dimuat saat ini.');
     }
 
     if (!data) return [];
@@ -129,7 +129,7 @@ export const publicService = {
       .maybeSingle();
 
     if (error) {
-      throw new Error('Profil usaha publik belum tersedia dari server.');
+      throw new Error('Profil usaha belum dapat dimuat saat ini.');
     }
 
     const dbAddress = cleanText(data?.address);

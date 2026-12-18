@@ -105,7 +105,7 @@ export default function OwnerSettingsPage() {
     e.preventDefault();
     if (savingProfile) return;
     if (isDevPreview) {
-      showToast('Mode pratinjau tidak menyimpan perubahan profil ke server.', 'warning');
+      showToast('Mode pratinjau tidak menyimpan perubahan profil.', 'warning');
       return;
     }
     setSavingProfile(true);
@@ -225,7 +225,7 @@ export default function OwnerSettingsPage() {
                 }
                 className="accent-[#572154]"
               />
-              Terima Stok (`stock_receive`)
+              Terima Stok
             </label>
             <label className="inline-flex items-center gap-1.5 text-xs text-[#231821] cursor-pointer">
               <input
@@ -240,7 +240,7 @@ export default function OwnerSettingsPage() {
                 }
                 className="accent-[#572154]"
               />
-              Catat Produksi (`production_record`)
+              Catat Produksi
             </label>
           </div>
         ),
@@ -328,8 +328,8 @@ export default function OwnerSettingsPage() {
       ) : activeTab === 'pengguna' ? (
         <div className="flex flex-col gap-4">
           <PartialDataBanner
-            title="Otorisasi 2 Peran & Izin Granular Kasir"
-            description="Sistem hanya mendukung peran Owner dan Kasir. Izin stock_receive & production_record kasir berstatus default nonaktif dan dikelola langsung oleh Owner."
+            title="Hak Akses Owner & Kasir"
+            description="Izin tambahan kasir untuk menerima stok dan mencatat produksi tidak aktif secara bawaan dan hanya dapat diatur oleh Owner."
           />
           <div className="flex justify-end">
             <Button
@@ -355,7 +355,7 @@ export default function OwnerSettingsPage() {
             rowKey={(r) => r.id}
             loading={loading}
             emptyTitle="Belum Ada Akun Staf"
-            emptyDescription="Tambahkan akun kasir setelah endpoint provisioning server siap."
+            emptyDescription="Klik Tambah Akun Kasir untuk membuat akun kasir baru."
           />
         </div>
       ) : (

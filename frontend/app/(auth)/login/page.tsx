@@ -337,7 +337,7 @@ function LoginFormContent() {
           </form>
 
           <div className="pt-4 border-t border-[#F6ECF5] flex flex-wrap items-center justify-between gap-2 text-xs text-[#50434D]">
-            <span>Akses diverifikasi sesuai peran akun terdaftar di server.</span>
+            <span>Akses disesuaikan dengan peran akun Anda.</span>
             <Link href="/" className="font-semibold text-[#7D3578] hover:underline">
               Kembali ke Beranda
             </Link>

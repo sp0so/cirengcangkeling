@@ -11,6 +11,7 @@ import {
 } from '../../lib/devSandbox';
 import { useIsolatedSandboxPreview } from '../../lib/useIsolatedSandboxPreview';
 import { useSessionAndToast } from '../../lib/state/SessionContext';
+import { cashierService } from '@backend/services/cashierService';
 import { BrandLoader } from '../feedback/BrandLoader';
 import { PageTransitionSurface, useGlobalNavigation } from '../motion/GlobalNavigationProvider';
 import { ErrorState } from '../feedback/StateView';
@@ -69,6 +70,7 @@ export function StaffShell({ portalRole, children, sandbox = false }: StaffShell
   const { isNavigating, beginNavigation, endNavigation } = useGlobalNavigation();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [ownerKasirBlocked, setOwnerKasirBlocked] = useState(false);
 
   const devPreviewParam = searchParams.get('devPreview');
   const isSandboxPreview = useIsolatedSandboxPreview();
@@ -96,8 +98,34 @@ export function StaffShell({ portalRole, children, sandbox = false }: StaffShell
     if (portalRole === 'owner' && session.role !== 'owner') {
       beginNavigation('Mengalihkan ke Portal Kasir...');
       router.replace('/kasir/pos');
+      return;
     }
-  }, [isDevPreview, isSessionLoading, session, portalRole, pathname, router, beginNavigation]);
+
+    if (portalRole === 'kasir' && session.role === 'owner') {
+      let active = true;
+      cashierService
+        .getActiveShift()
+        .then((shift) => {
+          if (!active) return;
+          if (shift && shift.cashierId !== session.id) {
+            setOwnerKasirBlocked(true);
+            showToast(
+              `Mode kasir dikunci karena shift ${shift.cashierName} sedang aktif.`,
+              'warning'
+            );
+            router.replace('/dashboard');
+          } else {
+            setOwnerKasirBlocked(false);
+          }
+        })
+        .catch(() => {
+          // Allow middleware/RPC guards to handle fallback if offline
+        });
+      return () => {
+        active = false;
+      };
+    }
+  }, [isDevPreview, isSessionLoading, session, portalRole, pathname, router, beginNavigation, showToast]);
 
   const handleLogout = async () => {
     if (isDevPreview) {
@@ -133,6 +161,9 @@ export function StaffShell({ portalRole, children, sandbox = false }: StaffShell
     }
     if (portalRole === 'owner' && session.role !== 'owner') {
       return isNavigating ? null : <BrandLoader variant="page" label="Mengalihkan ke Portal Kasir..." />;
+    }
+    if (portalRole === 'kasir' && session.role === 'owner' && ownerKasirBlocked) {
+      return isNavigating ? null : <BrandLoader variant="page" label="Shift kasir aktif — kembali ke Dashboard..." />;
     }
   }
 
@@ -287,6 +318,12 @@ export function StaffShell({ portalRole, children, sandbox = false }: StaffShell
 
   return (
     <div className="min-h-screen bg-[#FAF5FA] text-[#231821]">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-[12px] focus:bg-[#572154] focus:px-4 focus:py-2.5 focus:text-xs focus:font-semibold focus:text-[#FEFEFE] focus:shadow-lg"
+      >
+        Lewati ke konten utama
+      </a>
       {/* Mobile / Tablet Sticky Header (< 1024px) */}
       <header className="report-print-hide lg:hidden sticky top-0 z-30 bg-[#FEFEFE]/90 backdrop-blur-md border-b border-[#EAD7E8] px-4 py-3 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">

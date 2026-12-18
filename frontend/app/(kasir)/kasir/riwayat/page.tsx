@@ -5,6 +5,7 @@ import { useIsolatedSandboxPreview } from '../../../lib/useIsolatedSandboxPrevie
 import { cashierService } from '@backend/services/cashierService';
 import type { TransactionDTO } from '../../../lib/contracts';
 import { formatCurrency, formatDateTime } from '../../../lib/formatters';
+import { printThermalReceipt } from '../../../lib/thermalReceipt';
 import { useSessionAndToast } from '../../../lib/state/SessionContext';
 import { Card } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
@@ -190,8 +191,8 @@ export default function CashierHistoryPage() {
               </div>
             </div>
             <div className="report-print-hide flex justify-end gap-2">
-              <Button variant="outline" onClick={() => window.print()} leftIcon={<IconPrint size={15} />}>
-                Cetak Ulang Struk
+              <Button variant="outline" onClick={() => printThermalReceipt(selectedReceipt)} leftIcon={<IconPrint size={15} />}>
+                Cetak Struk Termal
               </Button>
               <Button variant="primary" onClick={() => setSelectedReceipt(null)}>
                 Tutup

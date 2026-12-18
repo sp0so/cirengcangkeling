@@ -110,7 +110,7 @@ describe('public adapter local development data mode', () => {
     orderSecond.mockResolvedValue({ data: null, error: new Error('read denied') });
 
     await expect(publicService.getPublicProducts()).rejects.toThrow(
-      'Katalog produk publik belum dapat dimuat dari server.'
+      'Katalog produk belum dapat dimuat saat ini.'
     );
     expect(createClient).toHaveBeenCalledOnce();
   });
@@ -120,7 +120,7 @@ describe('public adapter local development data mode', () => {
     orderSecond.mockResolvedValue({ data: null, error: new Error('read denied') });
 
     await expect(publicService.getPublicProducts()).rejects.toThrow(
-      'Katalog produk publik belum dapat dimuat dari server.'
+      'Katalog produk belum dapat dimuat saat ini.'
     );
     expect(createClient).toHaveBeenCalledOnce();
   });

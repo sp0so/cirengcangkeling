@@ -44,12 +44,13 @@ export default function BerandaPage() {
 
       const catalogRes = catalogResult.value;
       const featured = catalogRes.filter((product) => product.isFeatured === true);
-      setProducts((featured.length > 0 ? featured : catalogRes).slice(0, 3));
+      const remaining = catalogRes.filter((product) => product.isFeatured !== true);
+      setProducts([...featured, ...remaining].slice(0, 3));
     } catch (err) {
       setError(
         err instanceof Error
           ? err.message
-          : 'Katalog produk publik belum tersedia. Pastikan akses baca publik telah diaktifkan backend.'
+          : 'Katalog produk belum dapat dimuat saat ini. Silakan coba lagi.'
       );
     } finally {
       setLoading(false);

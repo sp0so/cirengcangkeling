@@ -1,9 +1,9 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
+import * as XLSX from 'xlsx';
 import { useIsolatedSandboxPreview } from '../../lib/useIsolatedSandboxPreview';
 import { ownerService } from '@backend/services/ownerService';
-import { cashierService } from '@backend/services/cashierService';
 import type {
   ExpenseDTO,
   FinanceSummaryDTO,
@@ -70,8 +70,11 @@ export default function OwnerReportsPage() {
     }
 
     try {
-      const [txRes, mvRes, finRes] = await Promise.all([
-        cashierService.listTransactions({ filter }),
+      const [salesRes, mvRes, finRes] = await Promise.all([
+        ownerService.listConsolidatedSales({
+          startDate: filter.startDate,
+          endDate: filter.endDate,
+        }),
         ownerService.listStockMovements({
           page: 1,
           pageSize: 100,
@@ -80,7 +83,7 @@ export default function OwnerReportsPage() {
         }),
         ownerService.getFinanceSummary(filter),
       ]);
-      setTransactions(txRes.items);
+      setTransactions(salesRes);
       setMovements(mvRes.items);
       setFinanceSummary(finRes.summary);
       setExpenses(finRes.expenses);
@@ -105,10 +108,74 @@ export default function OwnerReportsPage() {
   };
 
   const handleExcelExport = () => {
-    showToast(
-      'BACKEND REQUIRED: Ekspor Excel (.xlsx) terformat membutuhkan endpoint/library backend yang disetujui. Gunakan Export PDF (Cetak) sementara waktu.',
-      'warning'
-    );
+    try {
+      let rows: Array<Record<string, string | number>> = [];
+      let sheetName = 'Laporan';
+
+      if (activeTab === 'penjualan') {
+        sheetName = 'Penjualan';
+        rows = transactions.map((r) => ({
+          'No. Invoice / Order': r.invoiceNumber,
+          Saluran: r.channel,
+          Tanggal: formatDateTime(r.occurredAt),
+          'Kasir / Pelanggan': r.cashierName,
+          Metode: r.paymentMethod.toUpperCase(),
+          Total: r.totalAmount,
+          Status: r.status === 'completed' ? 'Selesai' : r.status === 'refunded' ? 'Refund' : 'Dibatalkan',
+        }));
+      } else if (activeTab === 'pengadaan' || activeTab === 'persediaan' || activeTab === 'produksi') {
+        const sourceRows =
+          activeTab === 'pengadaan'
+            ? procurementRows
+            : activeTab === 'produksi'
+            ? productionRows
+            : movements;
+        sheetName =
+          activeTab === 'pengadaan'
+            ? 'Pengadaan'
+            : activeTab === 'produksi'
+            ? 'Produksi'
+            : 'Persediaan';
+        rows = sourceRows.map((r) => ({
+          Waktu: formatDateTime(r.occurredAt),
+          Item: r.itemName,
+          Jenis: formatMovementTypeLabel(r.movementType),
+          Perubahan: r.delta,
+          'Stok Akhir': r.currentStock,
+          Pelaku: r.actorName,
+          Keterangan: r.reason || '-',
+        }));
+      } else {
+        sheetName = 'Keuangan';
+        rows = expenses.map((r) => ({
+          Kode: r.code,
+          Tanggal: r.expenseDate,
+          Kategori: formatExpenseCategoryLabel(r.category),
+          Keterangan: r.description,
+          'Sumber Dana': r.paymentMethod === 'cash' ? 'Kas Tunai' : 'Transfer',
+          Nominal: r.amount,
+        }));
+      }
+
+      if (rows.length === 0) {
+        showToast('Tidak ada data pada tab dan rentang tanggal ini untuk diekspor.', 'warning');
+        return;
+      }
+
+      const worksheet = XLSX.utils.json_to_sheet(rows);
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, sheetName);
+      XLSX.writeFile(
+        workbook,
+        `laporan-${activeTab}-${filter.startDate}-sd-${filter.endDate}.xlsx`
+      );
+      showToast(`Laporan ${sheetName} berhasil diekspor ke Excel (.xlsx).`, 'success');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Gagal mengekspor laporan ke Excel.',
+        'error'
+      );
+    }
   };
 
   const procurementRows = movements.filter((m) => m.movementType === 'purchase');
@@ -117,9 +184,10 @@ export default function OwnerReportsPage() {
   );
 
   const txColumns: Column<TransactionDTO>[] = [
-    { key: 'inv', header: 'No. Invoice', render: (r) => <span className="font-mono font-semibold">{r.invoiceNumber}</span> },
+    { key: 'inv', header: 'No. Invoice / Order', render: (r) => <span className="font-mono font-semibold">{r.invoiceNumber}</span> },
+    { key: 'channel', header: 'Saluran', render: (r) => <Badge tone={r.channel === 'POS' ? 'primary' : 'secondary'}>{r.channel}</Badge> },
     { key: 'time', header: 'Tanggal', render: (r) => <span className="text-xs text-[#6B5A68]">{formatDateTime(r.occurredAt)}</span> },
-    { key: 'cashier', header: 'Kasir', render: (r) => r.cashierName },
+    { key: 'cashier', header: 'Kasir / Pelanggan', render: (r) => r.cashierName },
     { key: 'method', header: 'Metode', render: (r) => <Badge tone="neutral">{r.paymentMethod.toUpperCase()}</Badge> },
     { key: 'total', header: 'Total', align: 'right', render: (r) => <span className="font-bold tabular-nums">{formatCurrency(r.totalAmount)}</span> },
   ];

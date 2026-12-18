@@ -9,6 +9,7 @@ import { calculateCartTotals, calculatePaymentChange } from '../../../lib/calcul
 import type { ProductDTO, ShiftDTO, TransactionDTO } from '../../../lib/contracts';
 import { useIsolatedSandboxPreview } from '../../../lib/useIsolatedSandboxPreview';
 import { formatCurrency, formatDateTime, formatNumber } from '../../../lib/formatters';
+import { printThermalReceipt } from '../../../lib/thermalReceipt';
 import { useSessionAndToast } from '../../../lib/state/SessionContext';
 import { Card } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
@@ -123,13 +124,15 @@ export default function CashierPosPage() {
       showToast(`${product.name} sedang habis stok.`, 'warning');
       return;
     }
+    const existing = cart.find((c) => c.product.id === product.id);
+    if (existing && existing.quantity >= product.stock) {
+      showToast(`Maksimal stok tersedia (${product.stock}) tercapai.`, 'warning');
+      return;
+    }
     setCart((prev) => {
-      const existing = prev.find((c) => c.product.id === product.id);
-      if (existing) {
-        if (existing.quantity >= product.stock) {
-          showToast(`Maksimal stok tersedia (${product.stock}) tercapai.`, 'warning');
-          return prev;
-        }
+      const found = prev.find((c) => c.product.id === product.id);
+      if (found) {
+        if (found.quantity >= product.stock) return prev;
         return prev.map((c) =>
           c.product.id === product.id ? { ...c, quantity: c.quantity + 1 } : c
         );
@@ -139,16 +142,18 @@ export default function CashierPosPage() {
   };
 
   const updateCartQty = (productId: string, delta: number) => {
+    const current = cart.find((c) => c.product.id === productId);
+    if (current && current.quantity + delta > current.product.stock) {
+      showToast(`Stok tersedia hanya ${current.product.stock}.`, 'warning');
+      return;
+    }
     setCart((prev) =>
       prev
         .map((c) => {
           if (c.product.id !== productId) return c;
           const next = c.quantity + delta;
           if (next <= 0) return null;
-          if (next > c.product.stock) {
-            showToast(`Stok tersedia hanya ${c.product.stock}.`, 'warning');
-            return c;
-          }
+          if (next > c.product.stock) return c;
           return { ...c, quantity: next };
         })
         .filter((x): x is CartItem => x !== null)
@@ -591,8 +596,8 @@ export default function CashierPosPage() {
               </div>
             </div>
             <div className="report-print-hide flex justify-end gap-2">
-              <Button variant="outline" onClick={() => window.print()} leftIcon={<IconPrint size={15} />}>
-                Cetak Struk
+              <Button variant="outline" onClick={() => printThermalReceipt(receiptTx)} leftIcon={<IconPrint size={15} />}>
+                Cetak Struk Termal
               </Button>
               <Button variant="primary" onClick={() => setReceiptTx(null)}>
                 Selesai
