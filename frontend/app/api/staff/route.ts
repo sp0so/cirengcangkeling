@@ -15,11 +15,12 @@ export async function POST(request: Request) {
     const fullName = body?.fullName?.trim() || "";
     const email = body?.email?.trim().toLowerCase() || "";
     const password = body?.password || "";
+    const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-    if (!fullName || !email || password.length < 8) {
+    if (!fullName || !EMAIL_RE.test(email) || password.length < 8) {
       throw new AppError(
         "VALIDATION",
-        "Nama lengkap, email valid, dan kata sandi minimal 8 karakter wajib diisi."
+        "Nama lengkap, format email valid, dan kata sandi minimal 8 karakter wajib diisi."
       );
     }
 

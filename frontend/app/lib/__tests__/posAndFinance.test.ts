@@ -7,13 +7,12 @@ import {
   calculateRecipeBatchCost,
   formatSequentialCode,
 } from '../calculations';
-import { parseReportCSV, parseTabularMarketplaceRows } from '../csvParser';
+import { parseReportCSV, parseTabularMarketplaceRows } from '@backend/core/marketplaceParser';
 import {
   formatExpenseCategoryLabel,
   formatMovementSourceLabel,
   formatMovementTypeLabel,
 } from '../formatters';
-import { marketplaceService } from '@backend/services/marketplaceService';
 
 describe('POS Checkout Calculations', () => {
   it('computes cart subtotal and total accurately in integer rupiah', () => {
@@ -146,7 +145,7 @@ describe('Backend Marketplace CSV Report Parser', () => {
       'SF-002;2026-11-25;25000;0;5000;Cireng Keju;1;Siti',
     ].join('\n');
 
-    const result = marketplaceService.parseReportCSV(csv, 'shopeefood');
+    const result = parseReportCSV(csv, 'shopeefood');
     expect(result.errors).toHaveLength(0);
     expect(result.records).toHaveLength(2);
     expect(result.records[0].platformOrderId).toBe('SF-001');
@@ -156,11 +155,11 @@ describe('Backend Marketplace CSV Report Parser', () => {
   });
 
   it('rejects empty files and malformed rows with clear error reasons', () => {
-    const emptyResult = marketplaceService.parseReportCSV('', 'gofood');
+    const emptyResult = parseReportCSV('', 'gofood');
     expect(emptyResult.records).toHaveLength(0);
     expect(emptyResult.errors.length).toBeGreaterThan(0);
 
-    const invalidResult = marketplaceService.parseReportCSV(
+    const invalidResult = parseReportCSV(
       'Order ID,Tanggal,Total\n,2026-11-25,15000\nGF-1,bukan-tanggal,15000\nGF-2,2026-11-25,abc',
       'gofood'
     );

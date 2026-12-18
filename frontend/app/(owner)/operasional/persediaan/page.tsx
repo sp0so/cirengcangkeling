@@ -10,11 +10,13 @@ import type {
   StockMovementDTO,
 } from '../../../lib/contracts';
 import {
+  createIdempotencyKey,
   formatCurrency,
   formatDateTime,
   formatMovementSourceLabel,
   formatMovementTypeLabel,
   formatNumber,
+  getJakartaDateString,
 } from '../../../lib/formatters';
 import { useSessionAndToast } from '../../../lib/state/SessionContext';
 import { Card } from '../../../components/ui/Card';
@@ -28,12 +30,6 @@ import { ErrorState } from '../../../components/feedback/StateView';
 import { IconCooking, IconPlus, IconRefresh, IconShoppingBag } from '../../../components/Icons';
 
 type InventoryTab = 'bahan' | 'produk' | 'riwayat';
-
-function createIdempotencyKey(prefix: string): string {
-  return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-    ? `${prefix}-${crypto.randomUUID()}`
-    : `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-}
 
 export default function OwnerInventoryPage() {
   const searchParams = useSearchParams();
@@ -162,7 +158,7 @@ export default function OwnerInventoryPage() {
           return;
         }
       } catch {
-        // Fallback to manual entry if recipe fetch fails
+        showToast('Resep produk gagal dimuat; silakan isi pemakaian bahan baku secara manual.', 'warning');
       }
 
       setProdMaterials(
@@ -171,7 +167,7 @@ export default function OwnerInventoryPage() {
           : []
       );
     },
-    [products, materials, isDevPreview]
+    [products, materials, isDevPreview, showToast]
   );
 
   const openProductionModal = () => {
@@ -219,6 +215,16 @@ export default function OwnerInventoryPage() {
       setPurError('Pilih item yang akan dicatat terlebih dahulu.');
       return;
     }
+    const parsedPurQty = Number(purQty);
+    if (purQty.trim() === '' || !Number.isFinite(parsedPurQty) || parsedPurQty <= 0) {
+      setPurError('Kuantitas masuk harus lebih besar dari 0.');
+      return;
+    }
+    const parsedPurUnitCost = purUnitCost.trim() === '' ? null : Number(purUnitCost);
+    if (parsedPurUnitCost !== null && (!Number.isFinite(parsedPurUnitCost) || parsedPurUnitCost < 0)) {
+      setPurError('Harga satuan tidak boleh bernilai negatif.');
+      return;
+    }
 
     if (process.env.NODE_ENV === 'development' && isDevPreview) {
       setPurError('Mode pratinjau tidak melakukan mutasi stok. Masuk sebagai Owner untuk mencatat pembelian.');
@@ -230,10 +236,10 @@ export default function OwnerInventoryPage() {
       await ownerService.receivePurchase({
         itemType: purItemType,
         itemId: purItemId,
-        quantity: Number(purQty),
-        unitCost: purUnitCost ? Number(purUnitCost) : null,
+        quantity: parsedPurQty,
+        unitCost: parsedPurUnitCost,
         supplierName: purSupplier || undefined,
-        purchaseDate: new Date().toISOString().slice(0, 10),
+        purchaseDate: getJakartaDateString(),
         paymentStatus: purPayStatus,
         paymentMethod: purPayStatus === 'paid' ? purPayMethod : undefined,
         idempotencyKey: purIdempotency,
@@ -257,6 +263,28 @@ export default function OwnerInventoryPage() {
       setProdError('Pilih produk jadi yang diproduksi terlebih dahulu.');
       return;
     }
+    const parsedOutput = Number(prodActualOutput);
+    if (prodActualOutput.trim() === '' || !Number.isFinite(parsedOutput) || parsedOutput <= 0) {
+      setProdError('Jumlah hasil produksi aktual harus lebih besar dari 0.');
+      return;
+    }
+    const seenMatIds = new Set<string>();
+    for (const row of prodMaterials) {
+      if (!row.rawMaterialId) {
+        setProdError('Pilih bahan baku untuk setiap baris pemakaian.');
+        return;
+      }
+      if (seenMatIds.has(row.rawMaterialId)) {
+        setProdError('Bahan baku yang sama tidak boleh dipilih dua kali dalam satu batch.');
+        return;
+      }
+      seenMatIds.add(row.rawMaterialId);
+      const qty = Number(row.actualQuantity);
+      if (row.actualQuantity.trim() === '' || !Number.isFinite(qty) || qty <= 0) {
+        setProdError('Jumlah pemakaian setiap bahan baku harus lebih besar dari 0.');
+        return;
+      }
+    }
 
     if (process.env.NODE_ENV === 'development' && isDevPreview) {
       setProdError('Mode pratinjau tidak melakukan mutasi stok produksi.');
@@ -267,7 +295,7 @@ export default function OwnerInventoryPage() {
     try {
       const res = await ownerService.executeProduction({
         productId: prodProductId,
-        actualOutput: Number(prodActualOutput),
+        actualOutput: parsedOutput,
         materials: prodMaterials.map((m) => ({
           rawMaterialId: m.rawMaterialId,
           actualQuantity: Number(m.actualQuantity),

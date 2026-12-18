@@ -1,5 +1,6 @@
 import { createClient } from '@backend/supabase/client';
 import { formatSequentialCode } from '@/app/lib/calculations';
+import { getJakartaDateString } from '@/app/lib/formatters';
 import type {
   CheckoutInput,
   PaginatedResult,
@@ -47,7 +48,7 @@ function mapShiftRow(row: Record<string, unknown>, fallbackName = 'Kasir'): Shif
   };
 }
 
-function mapTransactionRow(row: Record<string, unknown>): TransactionDTO {
+export function mapTransactionRow(row: Record<string, unknown>): TransactionDTO {
   const profileObj = Array.isArray(row.profiles) ? row.profiles[0] : row.profiles;
   const cashierName =
     profileObj && typeof profileObj === 'object' && 'full_name' in profileObj
@@ -212,7 +213,7 @@ export const cashierService = {
     }
 
     const now = new Date();
-    const dateKey = now.toISOString().slice(0, 10).replace(/-/g, '');
+    const dateKey = getJakartaDateString(now).replace(/-/g, '');
     const seqSuffix = Math.floor((now.getTime() % 100000) / 10);
     const sessionCode = formatSequentialCode('SHF', dateKey, seqSuffix, 4);
 

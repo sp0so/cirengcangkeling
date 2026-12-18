@@ -268,26 +268,33 @@ export default function OwnerProductsPage() {
       }
     }
 
-    if (isDevPreview) {
-      const selectedCategory = categories.find((category) => category.id === categoryId);
-      const normalizedSku = sku.trim().toUpperCase();
-      const numericPrice = Number(sellingPrice);
-      const numericStock = Number(stock);
-      const numericMinStock = Number(minStock);
+    const selectedCategory = categories.find((category) => category.id === categoryId);
+    const normalizedSku = sku.trim().toUpperCase();
+    const trimmedUnit = unit.trim();
+    const numericPrice = Number(sellingPrice);
+    const numericStock = Number(stock);
+    const numericMinStock = Number(minStock);
 
-      if (!name.trim() || !normalizedSku || !selectedCategory) {
-        setFormError('Lengkapi nama, SKU, dan kategori produk.');
-        return;
-      }
-      if (
-        !Number.isFinite(numericPrice) ||
-        numericPrice < 0 ||
-        !Number.isFinite(numericStock) ||
-        numericStock < 0 ||
-        !Number.isFinite(numericMinStock) ||
-        numericMinStock < 0
-      ) {
-        setFormError('Harga dan jumlah stok harus berupa angka 0 atau lebih.');
+    if (!name.trim() || !normalizedSku || !trimmedUnit) {
+      setFormError('Lengkapi nama produk, kode SKU, dan satuan.');
+      return;
+    }
+    if (
+      sellingPrice.trim() === '' ||
+      !Number.isFinite(numericPrice) ||
+      numericPrice < 0 ||
+      minStock.trim() === '' ||
+      !Number.isFinite(numericMinStock) ||
+      numericMinStock < 0 ||
+      (isDevPreview && (stock.trim() === '' || !Number.isFinite(numericStock) || numericStock < 0))
+    ) {
+      setFormError('Harga jual dan batas stok minimum harus berupa angka 0 atau lebih.');
+      return;
+    }
+
+    if (isDevPreview) {
+      if (!selectedCategory) {
+        setFormError('Pilih kategori produk terlebih dahulu.');
         return;
       }
       if (

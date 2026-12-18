@@ -4,7 +4,14 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useIsolatedSandboxPreview } from '../../lib/useIsolatedSandboxPreview';
 import { ownerService } from '@backend/services/ownerService';
 import type { ExpenseDTO, FinanceSummaryDTO, ReportFilter } from '../../lib/contracts';
-import { formatCurrency, formatExpenseCategoryLabel, formatNumber } from '../../lib/formatters';
+import {
+  createIdempotencyKey,
+  formatCurrency,
+  formatExpenseCategoryLabel,
+  formatNumber,
+  getJakartaDateRange,
+  getJakartaDateString,
+} from '../../lib/formatters';
 import { useSessionAndToast } from '../../lib/state/SessionContext';
 import { Card, KpiCard } from '../../components/ui/Card';
 import { Tabs } from '../../components/ui/Tabs';
@@ -19,15 +26,7 @@ import { IconArrowDown, IconArrowUp, IconFinance, IconPlus, IconReport } from '.
 type FinanceTab = 'ringkasan' | 'pendapatan' | 'pengeluaran';
 
 function buildDateRange(preset: 'today' | '7d' | 'month'): ReportFilter {
-  const now = new Date();
-  const end = now.toISOString().slice(0, 10);
-  const start = new Date(now);
-  if (preset === '7d') {
-    start.setDate(now.getDate() - 6);
-  } else if (preset === 'month') {
-    start.setDate(1);
-  }
-  return { preset, startDate: start.toISOString().slice(0, 10), endDate: end };
+  return getJakartaDateRange(preset);
 }
 
 export default function OwnerFinancePage() {
@@ -46,7 +45,7 @@ export default function OwnerFinancePage() {
   const [category, setCategory] = useState<ExpenseDTO['category']>('operasional');
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'transfer'>('cash');
   const [amount, setAmount] = useState('');
-  const [expenseDate, setExpenseDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [expenseDate, setExpenseDate] = useState(() => getJakartaDateString());
   const [description, setDescription] = useState('');
   const [expIdempotency, setExpIdempotency] = useState('');
   const [saving, setSaving] = useState(false);
@@ -201,8 +200,8 @@ export default function OwnerFinancePage() {
               setFormError(null);
               setAmount('');
               setDescription('');
-              setExpenseDate(new Date().toISOString().slice(0, 10));
-              setExpIdempotency(`exp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
+              setExpenseDate(getJakartaDateString());
+              setExpIdempotency(createIdempotencyKey('exp'));
               setModalOpen(true);
             }}
             leftIcon={<IconPlus size={18} aria-hidden="true" />}

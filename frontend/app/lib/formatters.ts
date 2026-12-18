@@ -135,3 +135,37 @@ export function formatExpenseCategoryLabel(category: string | null | undefined):
   const normalized = category.trim().toLowerCase();
   return EXPENSE_CATEGORY_LABELS[normalized] ?? category.replaceAll('_', ' ');
 }
+
+const jakartaIsoDateFormatter = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Jakarta',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+export function getJakartaDateString(date: Date = new Date()): string {
+  return jakartaIsoDateFormatter.format(date);
+}
+
+export function getJakartaDateRange(preset: 'today' | '7d' | 'month'): {
+  preset: 'today' | '7d' | 'month';
+  startDate: string;
+  endDate: string;
+} {
+  const endDate = getJakartaDateString();
+  if (preset === 'today') {
+    return { preset, startDate: endDate, endDate };
+  }
+  if (preset === 'month') {
+    return { preset, startDate: `${endDate.slice(0, 8)}01`, endDate };
+  }
+  const [y, m, d] = endDate.split('-').map(Number);
+  const start = new Date(Date.UTC(y, m - 1, d - 6));
+  return { preset, startDate: start.toISOString().slice(0, 10), endDate };
+}
+
+export function createIdempotencyKey(prefix: string): string {
+  return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? `${prefix}-${crypto.randomUUID()}`
+    : `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}

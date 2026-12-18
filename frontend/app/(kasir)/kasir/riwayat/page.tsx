@@ -5,16 +5,15 @@ import { useIsolatedSandboxPreview } from '../../../lib/useIsolatedSandboxPrevie
 import { cashierService } from '@backend/services/cashierService';
 import type { TransactionDTO } from '../../../lib/contracts';
 import { formatCurrency, formatDateTime } from '../../../lib/formatters';
-import { printThermalReceipt } from '../../../lib/thermalReceipt';
+import { ReceiptPreviewDialog } from '../../../features/kasir/ReceiptPreviewDialog';
 import { useSessionAndToast } from '../../../lib/state/SessionContext';
 import { Card } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
 import { Input, Select } from '../../../components/ui/Input';
 import { Badge } from '../../../components/ui/Badge';
 import { DataTable, type Column } from '../../../components/ui/Table';
-import { Dialog } from '../../../components/ui/Dialog';
 import { ErrorState } from '../../../components/feedback/StateView';
-import { IconPrint, IconSearch } from '../../../components/Icons';
+import { IconSearch } from '../../../components/Icons';
 
 export default function CashierHistoryPage() {
   const isDevPreview = useIsolatedSandboxPreview();
@@ -163,44 +162,11 @@ export default function CashierHistoryPage() {
         />
       )}
 
-      <Dialog
-        open={Boolean(selectedReceipt)}
+      <ReceiptPreviewDialog
+        transaction={selectedReceipt}
         onClose={() => setSelectedReceipt(null)}
-        title={selectedReceipt ? `Struk ${selectedReceipt.invoiceNumber}` : 'Struk Transaksi'}
-        size="sm"
-      >
-        {selectedReceipt && (
-          <div className="flex flex-col gap-4 print-report-content">
-            <div className="rounded-[16px] bg-[#FAF5FA] border border-[#EAD7E8] p-4 text-xs flex flex-col gap-2 font-mono">
-              <div className="text-center border-b border-dashed border-[#DFC8DD] pb-2">
-                <p className="font-bold text-sm text-[#231821]">CIRENG CANGKELING</p>
-                <p className="text-[#6B5A68]">{selectedReceipt.invoiceNumber}</p>
-                <p className="text-[#6B5A68]">{formatDateTime(selectedReceipt.occurredAt)}</p>
-              </div>
-              {selectedReceipt.items.map((item) => (
-                <div key={item.productId} className="flex justify-between">
-                  <span>
-                    {item.productName} ({item.quantity}x)
-                  </span>
-                  <span>{formatCurrency(item.subtotal)}</span>
-                </div>
-              ))}
-              <div className="border-t border-dashed border-[#DFC8DD] pt-2 flex justify-between font-bold text-[#231821]">
-                <span>TOTAL ({selectedReceipt.paymentMethod.toUpperCase()})</span>
-                <span>{formatCurrency(selectedReceipt.totalAmount)}</span>
-              </div>
-            </div>
-            <div className="report-print-hide flex justify-end gap-2">
-              <Button variant="outline" onClick={() => printThermalReceipt(selectedReceipt)} leftIcon={<IconPrint size={15} />}>
-                Cetak Struk Termal
-              </Button>
-              <Button variant="primary" onClick={() => setSelectedReceipt(null)}>
-                Tutup
-              </Button>
-            </div>
-          </div>
-        )}
-      </Dialog>
+        closeLabel="Tutup"
+      />
     </div>
   );
 }

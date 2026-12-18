@@ -79,8 +79,8 @@ export default function CashierShiftPage() {
       return;
     }
     const parsedOpeningCash = Number(openingCash);
-    if (!Number.isFinite(parsedOpeningCash) || parsedOpeningCash < 0) {
-      showToast('Modal kas awal harus berupa angka 0 atau lebih.', 'error');
+    if (openingCash.trim() === '' || !Number.isFinite(parsedOpeningCash) || parsedOpeningCash < 0) {
+      showToast('Modal kas awal wajib diisi dengan angka 0 atau lebih.', 'error');
       return;
     }
     setOpeningLoading(true);
