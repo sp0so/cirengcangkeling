@@ -1,5 +1,6 @@
 import { createClient } from '@backend/supabase/client';
 import type { MarketplaceOrderRecord } from '@backend/core/marketplaceParser';
+import { calculateProductRecipeHpp } from '@backend/script';
 import { mapTransactionRow } from '@backend/services/cashierService';
 import { getJakartaDateString } from '@/app/lib/formatters';
 import { INITIAL_FIGMA_BUSINESS_PROFILE } from '@/app/lib/contracts/initialFigmaProfile';
@@ -16,10 +17,12 @@ import type {
   OwnerDashboardDTO,
   PaginatedResult,
   ProductDTO,
+  ProductRecipeDTO,
   ProductSaveInput,
   ProductionInput,
   PurchaseInput,
   RawMaterialDTO,
+  RawMaterialSaveInput,
   ReportFilter,
   SalesTrendPoint,
   StockAdjustmentInput,
@@ -134,6 +137,10 @@ export const ownerService = {
         categoryId: row.category_id || '',
         categoryName: cat?.name || 'Siap Makan',
         sellingPrice: Number(row.selling_price),
+        estimatedHpp:
+          row.estimated_hpp !== null && row.estimated_hpp !== undefined
+            ? Number(row.estimated_hpp)
+            : null,
         unit: row.unit || 'porsi',
         stock: Number(row.stock ?? 0),
         minStock: Number(row.min_stock ?? 0),
@@ -174,7 +181,7 @@ export const ownerService = {
     const supabase = createClient();
     const { data, error } = await supabase
       .from('products')
-      .select('id, code, name, category_id, selling_price, unit, stock, min_stock, image_url, is_active, is_featured, product_categories(name), recipes(id)')
+      .select('id, code, name, category_id, selling_price, estimated_hpp, unit, stock, min_stock, image_url, is_active, is_featured, product_categories(name), recipes(id)')
       .order('name');
 
     if (error) {
@@ -193,6 +200,10 @@ export const ownerService = {
         categoryId: row.category_id || '',
         categoryName: cat?.name || 'Siap Makan',
         sellingPrice: Number(row.selling_price),
+        estimatedHpp:
+          row.estimated_hpp !== null && row.estimated_hpp !== undefined
+            ? Number(row.estimated_hpp)
+            : null,
         unit: row.unit || 'porsi',
         stock: Number(row.stock ?? 0),
         minStock: Number(row.min_stock ?? 0),
@@ -248,6 +259,9 @@ export const ownerService = {
           name: input.name.trim(),
           category_id: resolvedCategoryId,
           selling_price: input.sellingPrice,
+          ...(input.estimatedHpp !== undefined && input.estimatedHpp !== null && Number.isFinite(input.estimatedHpp)
+            ? { estimated_hpp: Math.max(0, Math.round(input.estimatedHpp)) }
+            : {}),
           unit: input.unit.trim(),
           min_stock: Math.round(input.minStock),
           image_url: input.imageUrl?.trim() || null,
@@ -265,6 +279,9 @@ export const ownerService = {
         name: input.name.trim(),
         category_id: resolvedCategoryId,
         selling_price: input.sellingPrice,
+        ...(input.estimatedHpp !== undefined && input.estimatedHpp !== null && Number.isFinite(input.estimatedHpp)
+          ? { estimated_hpp: Math.max(0, Math.round(input.estimatedHpp)) }
+          : {}),
         unit: input.unit.trim(),
         stock: 0,
         min_stock: Math.round(input.minStock),
@@ -328,41 +345,47 @@ export const ownerService = {
     return { action: 'deleted' };
   },
 
-  async getProductRecipe(
-    productId: string
-  ): Promise<Array<{ rawMaterialId: string; quantity: number; unit: string }>> {
+  async getProductRecipe(productId: string): Promise<ProductRecipeDTO> {
     const supabase = createClient();
     const { data: recipe, error } = await supabase
       .from('recipes')
-      .select('id, recipe_details(raw_material_id, quantity, unit)')
+      .select('id, standard_weight_per_pack, recipe_details(raw_material_id, quantity, unit, percentage)')
       .eq('product_id', productId)
       .maybeSingle();
 
     if (error) {
       throw new Error(`Gagal memuat resep produk: ${error.message}`);
     }
-    if (!recipe) return [];
+    if (!recipe) {
+      return { standardWeightPerPack: 0, items: [] };
+    }
 
     const details = Array.isArray(recipe.recipe_details)
       ? (recipe.recipe_details as Array<{
           raw_material_id?: string;
           quantity?: number;
           unit?: string;
+          percentage?: number | null;
         }>)
       : [];
 
-    return details
-      .filter((d) => d.raw_material_id && Number(d.quantity) > 0)
-      .map((d) => ({
-        rawMaterialId: String(d.raw_material_id),
-        quantity: Number(d.quantity),
-        unit: String(d.unit || 'unit'),
-      }));
+    return {
+      standardWeightPerPack: Number((recipe as { standard_weight_per_pack?: number }).standard_weight_per_pack ?? 0),
+      items: details
+        .filter((d) => d.raw_material_id && Number(d.quantity) > 0)
+        .map((d) => ({
+          rawMaterialId: String(d.raw_material_id),
+          quantity: Number(d.quantity),
+          unit: String(d.unit || 'unit'),
+          percentage: d.percentage !== null && d.percentage !== undefined ? Number(d.percentage) : null,
+        })),
+    };
   },
 
   async saveProductRecipe(
     productId: string,
-    items: Array<{ rawMaterialId: string; quantity: number }>
+    items: Array<{ rawMaterialId: string; quantity: number; unit?: string; percentage?: number | null }>,
+    standardWeightPerPack = 0
   ): Promise<void> {
     const supabase = createClient();
     const cleanItems = items.filter(
@@ -379,7 +402,7 @@ export const ownerService = {
 
     const { data: matRows, error: matErr } = await supabase
       .from('raw_materials')
-      .select('id, unit')
+      .select('id, unit, cost_per_unit')
       .in(
         'id',
         cleanItems.map((i) => i.rawMaterialId)
@@ -389,11 +412,30 @@ export const ownerService = {
       throw new Error(`Gagal memverifikasi satuan bahan baku resep: ${matErr.message}`);
     }
 
-    const unitMap = new Map((matRows || []).map((m) => [String(m.id), String(m.unit || 'unit')]));
+    const matMap = new Map(
+      (matRows || []).map((m) => [
+        String(m.id),
+        {
+          unit: String(m.unit || 'unit'),
+          costPerUnit: Number(m.cost_per_unit ?? 0),
+        },
+      ])
+    );
+    const safeStandardWeight =
+      Number.isFinite(standardWeightPerPack) && standardWeightPerPack > 0
+        ? Number(standardWeightPerPack.toFixed(3))
+        : 0;
 
     const { data: recipeRow, error: recipeErr } = await supabase
       .from('recipes')
-      .upsert({ product_id: productId, yield_quantity: 1 }, { onConflict: 'product_id' })
+      .upsert(
+        {
+          product_id: productId,
+          yield_quantity: 1,
+          standard_weight_per_pack: safeStandardWeight,
+        },
+        { onConflict: 'product_id' }
+      )
       .select('id')
       .single();
 
@@ -414,14 +456,137 @@ export const ownerService = {
       cleanItems.map((item) => ({
         recipe_id: recipeRow.id,
         raw_material_id: item.rawMaterialId,
-        quantity: item.quantity,
-        unit: unitMap.get(item.rawMaterialId) || 'unit',
+        quantity: Number(item.quantity.toFixed(3)),
+        unit: item.unit?.trim() || matMap.get(item.rawMaterialId)?.unit || 'unit',
+        percentage:
+          item.percentage !== null && item.percentage !== undefined && Number.isFinite(item.percentage) && item.percentage > 0
+            ? Number(item.percentage.toFixed(2))
+            : null,
       }))
     );
 
     if (insErr) {
       throw new Error(`Gagal menyimpan bahan resep: ${insErr.message}`);
     }
+
+    // Auto-update product estimated_hpp from recipe material costs (gram->kg, ml->liter)
+    const { hppPerUnit } = calculateProductRecipeHpp(
+      cleanItems.map((item) => {
+        const matInfo = matMap.get(item.rawMaterialId);
+        const baseUnit = matInfo?.unit || 'unit';
+        return {
+          quantity: item.quantity,
+          recipeUnit: item.unit?.trim() || baseUnit,
+          materialBaseUnit: baseUnit,
+          costPerBaseUnit: matInfo?.costPerUnit ?? 0,
+        };
+      }),
+      0
+    );
+
+    if (hppPerUnit > 0) {
+      await supabase
+        .from('products')
+        .update({ estimated_hpp: hppPerUnit })
+        .eq('id', productId);
+    }
+  },
+
+  async saveRawMaterial(input: RawMaterialSaveInput): Promise<RawMaterialDTO> {
+    const code = input.code.trim().toUpperCase();
+    const name = input.name.trim();
+    const unit = input.unit.trim().toLowerCase();
+    const minStock = Number(input.minStock);
+    const costPerUnit = Number(input.costPerUnit);
+    const initialStock = input.initialStock !== undefined ? Number(input.initialStock) : 0;
+
+    if (!code || !name || !unit) {
+      throw new Error('Kode, nama bahan baku, dan satuan wajib diisi.');
+    }
+    if (!Number.isFinite(minStock) || minStock < 0) {
+      throw new Error('Batas stok minimum bahan baku tidak boleh negatif.');
+    }
+    if (!Number.isFinite(costPerUnit) || costPerUnit < 0) {
+      throw new Error('Harga per satuan bahan baku tidak boleh negatif.');
+    }
+    if (!Number.isFinite(initialStock) || initialStock < 0) {
+      throw new Error('Stok awal bahan baku tidak boleh negatif.');
+    }
+
+    const supabase = createClient();
+
+    if (input.id) {
+      const { data, error } = await supabase
+        .from('raw_materials')
+        .update({
+          code,
+          name,
+          unit,
+          min_stock: minStock,
+          cost_per_unit: costPerUnit,
+        })
+        .eq('id', input.id)
+        .select('id, code, name, unit, stock, min_stock, cost_per_unit')
+        .single();
+
+      if (error || !data) {
+        throw new Error(`Gagal memperbarui bahan baku: ${error?.message || 'Error server'}`);
+      }
+
+      return {
+        id: data.id,
+        code: data.code,
+        name: data.name,
+        unit: data.unit,
+        stock: Number(data.stock ?? 0),
+        minStock: Number(data.min_stock ?? 0),
+        lastPurchaseCost: data.cost_per_unit !== null ? Number(data.cost_per_unit) : null,
+      };
+    }
+
+    const { data, error } = await supabase
+      .from('raw_materials')
+      .insert({
+        code,
+        name,
+        unit,
+        stock: initialStock,
+        min_stock: minStock,
+        cost_per_unit: costPerUnit,
+        is_active: true,
+      })
+      .select('id, code, name, unit, stock, min_stock, cost_per_unit')
+      .single();
+
+    if (error || !data) {
+      throw new Error(`Gagal menambahkan bahan baku: ${error?.message || 'Error server'}`);
+    }
+
+    if (initialStock > 0) {
+      const { data: userRes } = await supabase.auth.getUser();
+      await supabase.from('inventory_movements').insert({
+        item_type: 'raw_material',
+        item_id: data.id,
+        item_name: data.name,
+        movement_type: 'adjustment',
+        quantity_change: initialStock,
+        previous_stock: 0,
+        current_stock: initialStock,
+        reference_type: 'initial_stock',
+        reason: `Stok awal bahan baku (${initialStock} ${data.unit})`,
+        created_by: userRes.user?.id || null,
+      });
+    }
+
+    return {
+      id: data.id,
+      code: data.code,
+      name: data.name,
+      unit: data.unit,
+      stock: Number(data.stock ?? 0),
+      minStock: Number(data.min_stock ?? 0),
+      lastPurchaseCost: data.cost_per_unit !== null ? Number(data.cost_per_unit) : null,
+    };
   },
 
   async listRawMaterials(): Promise<RawMaterialDTO[]> {
@@ -690,6 +855,7 @@ export const ownerService = {
       .map((m) => ({
         raw_material_id: m.rawMaterialId,
         actual_quantity: m.actualQuantity,
+        ...(m.unit ? { unit: m.unit } : {}),
       }));
 
     const { data, error } = await supabase.rpc('execute_production_batch', {
@@ -787,7 +953,7 @@ export const ownerService = {
     const [txRes, expRes, mktRes] = await Promise.all([
       supabase
         .from('sales_transactions')
-        .select('subtotal, discount, total_amount')
+        .select('subtotal, discount, total_amount, sales_transaction_details(quantity, products(estimated_hpp))')
         .gte('transaction_date', `${filter.startDate}T00:00:00`)
         .lte('transaction_date', `${filter.endDate}T23:59:59`)
         .eq('status', 'completed'),
@@ -835,18 +1001,41 @@ export const ownerService = {
     const cashOut = expenses.reduce((acc, e) => acc + e.amount, 0);
     const hasMkt = mktRows.length > 0;
 
+    let posHppTotal = 0;
+    let hasPosHpp = false;
+    for (const tx of txRes.data || []) {
+      const details = Array.isArray((tx as { sales_transaction_details?: unknown[] }).sales_transaction_details)
+        ? ((tx as { sales_transaction_details?: Array<{ quantity?: number; products?: { estimated_hpp?: number } | Array<{ estimated_hpp?: number }> }> }).sales_transaction_details || [])
+        : [];
+      for (const detail of details) {
+        const prodObj = Array.isArray(detail.products) ? detail.products[0] : detail.products;
+        const unitHpp = Number(prodObj?.estimated_hpp ?? 0);
+        const qty = Number(detail.quantity ?? 0);
+        if (unitHpp > 0 && qty > 0) {
+          posHppTotal += Math.round(unitHpp * qty);
+          hasPosHpp = true;
+        }
+      }
+    }
+
+    const totalNet = posNet + mktNet;
+    const estimatedHpp = hasPosHpp ? posHppTotal : null;
+    const estimatedProfit = estimatedHpp !== null ? totalNet - estimatedHpp - cashOut : null;
+
     return {
       summary: {
         grossRevenue: posGross + mktGross,
-        netRevenue: posNet + mktNet,
-        cashIn: posNet + mktNet,
+        netRevenue: totalNet,
+        cashIn: totalNet,
         cashOut,
-        estimatedHpp: null,
-        estimatedProfit: null,
-        hasSufficientCoverage: hasMkt,
-        coverageNote: hasMkt
-          ? 'HPP penuh membutuhkan kelengkapan biaya pembelian/produksi.'
-          : 'Estimasi belum mencakup seluruh penjualan marketplace atau HPP bahan lengkap.',
+        estimatedHpp,
+        estimatedProfit,
+        hasSufficientCoverage: hasMkt && hasPosHpp,
+        coverageNote: !hasPosHpp
+          ? 'Isi resep dan harga bahan baku produk agar HPP & estimasi laba dapat dihitung otomatis.'
+          : hasMkt
+          ? 'Estimasi laba dihitung dari pendapatan bersih dikurangi HPP produk & pengeluaran operasional.'
+          : 'Estimasi belum mencakup penjualan marketplace pada periode ini.',
       },
       expenses,
     };
