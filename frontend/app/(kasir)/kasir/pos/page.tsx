@@ -8,21 +8,22 @@ import { cashierService } from '@backend/services/cashierService';
 import { calculateCartTotals, calculatePaymentChange } from '../../../lib/calculations';
 import type { ProductDTO, ShiftDTO, TransactionDTO } from '../../../lib/contracts';
 import { useIsolatedSandboxPreview } from '../../../lib/useIsolatedSandboxPreview';
-import { formatCurrency, formatDateTime, formatNumber } from '../../../lib/formatters';
-import { printThermalReceipt } from '../../../lib/thermalReceipt';
+import {
+  createIdempotencyKey,
+  formatCurrency,
+  formatNumber,
+} from '../../../lib/formatters';
+import { ReceiptPreviewDialog } from '../../../features/kasir/ReceiptPreviewDialog';
 import { useSessionAndToast } from '../../../lib/state/SessionContext';
 import { Card } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
 import { Input } from '../../../components/ui/Input';
 import { Tabs } from '../../../components/ui/Tabs';
-import { Dialog } from '../../../components/ui/Dialog';
 import { EmptyState, ErrorState, PartialDataBanner } from '../../../components/feedback/StateView';
 import { ProductCardSkeleton } from '../../../components/feedback/Skeleton';
 import {
-  IconCheckCircle,
   IconMinus,
   IconPlus,
-  IconPrint,
   IconSearch,
   IconTrash,
 } from '../../../components/Icons';
@@ -30,12 +31,6 @@ import {
 interface CartItem {
   product: ProductDTO;
   quantity: number;
-}
-
-function createIdempotencyKey(): string {
-  return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-    ? `pos-${crypto.randomUUID()}`
-    : `pos-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
 export default function CashierPosPage() {
@@ -54,7 +49,7 @@ export default function CashierPosPage() {
   const [cart, setCart] = useState<CartItem[]>([]);
   const [paymentMethod, setPaymentMethod] = useState<'tunai' | 'qris' | 'transfer'>('tunai');
   const [cashReceived, setCashReceived] = useState('');
-  const [idempotencyKey, setIdempotencyKey] = useState<string>(createIdempotencyKey);
+  const [idempotencyKey, setIdempotencyKey] = useState<string>(() => createIdempotencyKey('pos'));
   const [submitting, setSubmitting] = useState(false);
 
   const [receiptTx, setReceiptTx] = useState<TransactionDTO | null>(null);
@@ -113,11 +108,12 @@ export default function CashierPosPage() {
   );
 
   const totalQty = cart.reduce((sum, item) => sum + item.quantity, 0);
-  const parsedCash = Number(cashReceived) || 0;
-  const effectivePaid = paymentMethod === 'tunai' ? parsedCash : totalAmount;
+  const parsedCash = cashReceived.trim() === '' ? NaN : Number(cashReceived);
+  const isCashInputValid = Number.isFinite(parsedCash) && parsedCash >= 0;
+  const effectivePaid = paymentMethod === 'tunai' ? (isCashInputValid ? parsedCash : 0) : totalAmount;
   const paymentCheck = calculatePaymentChange(totalAmount, paymentMethod, effectivePaid);
   const changeAmount = paymentCheck.change;
-  const isShortfall = !paymentCheck.valid;
+  const isShortfall = paymentMethod === 'tunai' && (!isCashInputValid || !paymentCheck.valid);
 
   const addToCart = (product: ProductDTO) => {
     if (product.stock <= 0) {
@@ -167,8 +163,8 @@ export default function CashierPosPage() {
       showToast('Buka shift kasir terlebih dahulu sebelum memproses transaksi.', 'warning');
       return;
     }
-    if (paymentMethod === 'tunai' && isShortfall) {
-      showToast('Nominal uang tunai yang diterima kurang dari total tagihan.', 'error');
+    if (paymentMethod === 'tunai' && (!isCashInputValid || isShortfall)) {
+      showToast('Masukkan nominal uang tunai yang valid dan tidak kurang dari total tagihan.', 'error');
       return;
     }
     if (isDevPreview) {
@@ -205,7 +201,7 @@ export default function CashierPosPage() {
       );
       setCart([]);
       setCashReceived('');
-      setIdempotencyKey(createIdempotencyKey());
+      setIdempotencyKey(createIdempotencyKey('pos'));
       setReceiptTx(transaction);
       showToast('Checkout simulasi selesai; transaksi tidak disimpan ke database.', 'info');
       return;
@@ -225,7 +221,7 @@ export default function CashierPosPage() {
       showToast(`Transaksi ${tx.invoiceNumber} berhasil disimpan.`, 'success');
       setCart([]);
       setCashReceived('');
-      setIdempotencyKey(createIdempotencyKey());
+      setIdempotencyKey(createIdempotencyKey('pos'));
       setReceiptTx(tx);
       await loadPosData();
     } catch (err) {
@@ -554,58 +550,13 @@ export default function CashierPosPage() {
       )}
 
       {/* Receipt Modal */}
-      <Dialog
-        open={Boolean(receiptTx)}
+      <ReceiptPreviewDialog
+        transaction={receiptTx}
         onClose={() => setReceiptTx(null)}
         title="Struk Transaksi POS"
-        size="sm"
-      >
-        {receiptTx && (
-          <div className="flex flex-col gap-4 print-report-content">
-            <div className="flex items-center gap-2 text-[#156C3B] font-semibold text-sm">
-              <IconCheckCircle size={18} />
-              Pembayaran Tercatat
-            </div>
-            <div className="rounded-[16px] bg-[#FAF5FA] border border-[#EAD7E8] p-4 text-xs flex flex-col gap-2 font-mono">
-              <div className="text-center border-b border-dashed border-[#DFC8DD] pb-2">
-                <p className="font-bold text-sm text-[#231821]">CIRENG CANGKELING</p>
-                <p className="text-[#6B5A68]">{receiptTx.invoiceNumber}</p>
-                <p className="text-[#6B5A68]">{formatDateTime(receiptTx.occurredAt)}</p>
-              </div>
-              {receiptTx.items.map((item) => (
-                <div key={item.productId} className="flex justify-between">
-                  <span>
-                    {item.productName} ({item.quantity}x)
-                  </span>
-                  <span>{formatCurrency(item.subtotal)}</span>
-                </div>
-              ))}
-              <div className="border-t border-dashed border-[#DFC8DD] pt-2 flex flex-col gap-1">
-                <div className="flex justify-between font-bold text-[#231821]">
-                  <span>TOTAL ({receiptTx.paymentMethod.toUpperCase()})</span>
-                  <span>{formatCurrency(receiptTx.totalAmount)}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>Bayar</span>
-                  <span>{formatCurrency(receiptTx.amountPaid)}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>Kembali</span>
-                  <span>{formatCurrency(receiptTx.changeAmount)}</span>
-                </div>
-              </div>
-            </div>
-            <div className="report-print-hide flex justify-end gap-2">
-              <Button variant="outline" onClick={() => printThermalReceipt(receiptTx)} leftIcon={<IconPrint size={15} />}>
-                Cetak Struk Termal
-              </Button>
-              <Button variant="primary" onClick={() => setReceiptTx(null)}>
-                Selesai
-              </Button>
-            </div>
-          </div>
-        )}
-      </Dialog>
+        showSuccessBanner
+        closeLabel="Selesai"
+      />
     </div>
   );
 }
