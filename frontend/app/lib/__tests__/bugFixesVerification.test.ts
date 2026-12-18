@@ -3,6 +3,8 @@ import {
   formatExpenseCategoryLabel,
   formatMovementSourceLabel,
   formatMovementTypeLabel,
+  getJakartaDateRange,
+  getJakartaDateString,
 } from '../formatters';
 import {
   calculateCartTotals,
@@ -52,7 +54,7 @@ describe('PRD-BugFixing Verification Suite', () => {
     expect(calculateShiftDifference(345000, 350000)).toBe(-5000);
   });
 
-  it('enforces server-side/service validation on products, purchases, adjustments, and expenses', async () => {
+  it('enforces server-side/service validation on products, purchases, adjustments, expenses, and staff', async () => {
     await expect(
       ownerService.saveProduct({
         sku: '',
@@ -74,6 +76,38 @@ describe('PRD-BugFixing Verification Suite', () => {
         unit: 'porsi',
         minStock: 5,
         isActive: true,
+      })
+    ).rejects.toThrow();
+
+    await expect(
+      ownerService.saveProduct({
+        sku: 'CRG-NOUNIT',
+        name: 'Cireng Tanpa Satuan',
+        categoryId: '',
+        sellingPrice: 15000,
+        unit: '   ',
+        minStock: 5,
+        isActive: true,
+      })
+    ).rejects.toThrow();
+
+    await expect(
+      ownerService.saveProduct({
+        sku: 'CRG-NEGMIN',
+        name: 'Cireng Min Negatif',
+        categoryId: '',
+        sellingPrice: 15000,
+        unit: 'porsi',
+        minStock: -2,
+        isActive: true,
+      })
+    ).rejects.toThrow();
+
+    await expect(
+      ownerService.createCashierAccount({
+        fullName: 'Kasir Uji',
+        email: 'bukan-email-valid',
+        password: 'password123',
       })
     ).rejects.toThrow();
 
@@ -109,6 +143,12 @@ describe('PRD-BugFixing Verification Suite', () => {
         idempotencyKey: 'exp-test',
       })
     ).rejects.toThrow();
+  });
+
+  it('computes Asia/Jakarta dates accurately even past 17:00 UTC (00:00 WIB)', () => {
+    expect(getJakartaDateString(new Date('2026-12-18T18:00:00Z'))).toBe('2026-12-19');
+    const range = getJakartaDateRange('today');
+    expect(range.startDate).toBe(range.endDate);
   });
 
   it('builds 58mm thermal receipt HTML containing invoice, items, and totals', () => {
