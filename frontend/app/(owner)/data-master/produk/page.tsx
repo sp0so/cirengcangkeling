@@ -8,6 +8,15 @@ import type { ProductDTO, RawMaterialDTO } from '../../../lib/contracts';
 import { upsertSandboxProduct } from '../../../lib/devSandbox';
 import { useIsolatedSandboxPreview } from '../../../lib/useIsolatedSandboxPreview';
 import { formatCurrency, formatNumber } from '../../../lib/formatters';
+import {
+  calculateMaterialUnitCost,
+  calculatePercentageFromQuantity,
+  calculateProductRecipeHpp,
+  convertMaterialUnit,
+  getCompatibleRecipeUnits,
+  isPercentageCompatibleUnit,
+  validateRecipeComposition,
+} from '@backend/script';
 import { useSessionAndToast } from '../../../lib/state/SessionContext';
 import { Card } from '../../../components/ui/Card';
 import { Button, IconButton } from '../../../components/ui/Button';
@@ -62,9 +71,10 @@ export default function OwnerProductsPage() {
   const [isFeatured, setIsFeatured] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
   const [showRecipeSection, setShowRecipeSection] = useState(false);
-  const [recipeRows, setRecipeRows] = useState<Array<{ rawMaterialId: string; quantity: string }>>(
-    []
-  );
+  const [standardWeightPerPack, setStandardWeightPerPack] = useState('250');
+  const [recipeRows, setRecipeRows] = useState<
+    Array<{ rawMaterialId: string; quantity: string; unit: string; percentage: string }>
+  >([]);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [recipeLoading, setRecipeLoading] = useState(false);
@@ -146,6 +156,7 @@ export default function OwnerProductsPage() {
     setIsActive(true);
     setIsFeatured(false);
     setShowRecipeSection(false);
+    setStandardWeightPerPack('250');
     setRecipeRows([]);
     setFormError(null);
     setModalOpen(true);
@@ -164,6 +175,7 @@ export default function OwnerProductsPage() {
     setIsActive(product.isActive);
     setIsFeatured(Boolean(product.isFeatured));
     setShowRecipeSection(Boolean(product.hasRecipe));
+    setStandardWeightPerPack('250');
     setRecipeRows([]);
     setFormError(null);
     setModalOpen(true);
@@ -172,11 +184,16 @@ export default function OwnerProductsPage() {
       setRecipeLoading(true);
       ownerService
         .getProductRecipe(product.id)
-        .then((items) => {
+        .then((recipe) => {
+          setStandardWeightPerPack(
+            recipe.standardWeightPerPack > 0 ? String(recipe.standardWeightPerPack) : ''
+          );
           setRecipeRows(
-            items.map((item) => ({
+            recipe.items.map((item) => ({
               rawMaterialId: item.rawMaterialId,
               quantity: String(item.quantity),
+              unit: item.unit,
+              percentage: item.percentage !== null ? String(item.percentage) : '',
             }))
           );
         })
@@ -248,23 +265,35 @@ export default function OwnerProductsPage() {
     if (saving || uploadingImage) return;
     setFormError(null);
 
+    const parsedStandardWeight =
+      standardWeightPerPack.trim() === '' ? 0 : Number(standardWeightPerPack);
+    const computedRecipeRows = recipeRows.map((r) => {
+      const mat = materials.find((m) => m.id === r.rawMaterialId);
+      const baseUnit = mat?.unit || r.unit || 'kg';
+      const compatibleUnits = getCompatibleRecipeUnits(baseUnit);
+      const currentUnit = compatibleUnits.includes(r.unit) ? r.unit : compatibleUnits[0];
+      const qty = Number(r.quantity);
+      const autoPct =
+        isPercentageCompatibleUnit(baseUnit) &&
+        Number.isFinite(parsedStandardWeight) &&
+        parsedStandardWeight > 0 &&
+        Number.isFinite(qty) &&
+        qty > 0
+          ? calculatePercentageFromQuantity(parsedStandardWeight, qty, currentUnit, baseUnit)
+          : null;
+      return {
+        rawMaterialId: r.rawMaterialId,
+        quantity: qty,
+        unit: currentUnit,
+        percentage: autoPct,
+      };
+    });
+
     if (showRecipeSection && recipeRows.length > 0) {
-      const seenMaterials = new Set<string>();
-      for (const row of recipeRows) {
-        if (!row.rawMaterialId) {
-          setFormError('Pilih bahan baku untuk setiap baris resep.');
-          return;
-        }
-        if (seenMaterials.has(row.rawMaterialId)) {
-          setFormError('Bahan baku pada resep tidak boleh duplikat.');
-          return;
-        }
-        seenMaterials.add(row.rawMaterialId);
-        const qty = Number(row.quantity);
-        if (!Number.isFinite(qty) || qty <= 0) {
-          setFormError('Takaran bahan baku resep harus lebih besar dari 0.');
-          return;
-        }
+      const recipeCheck = validateRecipeComposition(computedRecipeRows, parsedStandardWeight);
+      if (recipeCheck.valid === false) {
+        setFormError(recipeCheck.error);
+        return;
       }
     }
 
@@ -346,12 +375,8 @@ export default function OwnerProductsPage() {
       if (showRecipeSection || editing?.hasRecipe) {
         await ownerService.saveProductRecipe(
           saved.id,
-          showRecipeSection
-            ? recipeRows.map((r) => ({
-                rawMaterialId: r.rawMaterialId,
-                quantity: Number(r.quantity),
-              }))
-            : []
+          showRecipeSection ? computedRecipeRows : [],
+          showRecipeSection ? parsedStandardWeight : 0
         );
       }
       showToast(
@@ -450,13 +475,27 @@ export default function OwnerProductsPage() {
     },
     {
       key: 'price',
-      header: 'Harga Jual',
+      header: 'Harga Jual & HPP',
       align: 'right',
-      render: (row) => (
-        <span className="font-semibold text-[#231821] tabular-nums">
-          {formatCurrency(row.sellingPrice)}
-        </span>
-      ),
+      render: (row) => {
+        const hpp = row.estimatedHpp ?? null;
+        const margin = hpp !== null && hpp > 0 ? row.sellingPrice - hpp : null;
+        return (
+          <div>
+            <p className="font-semibold text-[#231821] tabular-nums">
+              {formatCurrency(row.sellingPrice)}
+            </p>
+            {hpp !== null && hpp > 0 && (
+              <p className="text-[11px] text-[#6B5A68] tabular-nums">
+                HPP {formatCurrency(hpp)} • Laba{' '}
+                <span className={margin !== null && margin >= 0 ? 'text-[#156C3B] font-semibold' : 'text-[#BA1A1A] font-semibold'}>
+                  {formatCurrency(margin ?? 0)}
+                </span>
+              </p>
+            )}
+          </div>
+        );
+      },
     },
     {
       key: 'stock',
@@ -768,69 +807,261 @@ export default function OwnerProductsPage() {
             </div>
 
             {showRecipeSection && (
-              <div className="flex flex-col gap-2.5 pt-2 border-t border-[#EAD7E8]">
+              <div className="flex flex-col gap-3 pt-2 border-t border-[#EAD7E8]">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end bg-white rounded-[14px] border border-[#EAD7E8] p-3">
+                  <Input
+                    label="Berat Standar Adonan per 1 Pack (gram)"
+                    type="number"
+                    step="1"
+                    min={0}
+                    value={standardWeightPerPack}
+                    onChange={(e) => setStandardWeightPerPack(e.target.value)}
+                    placeholder="Contoh: 250"
+                  />
+                  <p className="text-xs text-[#6B5A68] leading-relaxed">
+                    Persentase tiap bahan akan{' '}
+                    <span className="font-semibold text-[#572154]">dihitung otomatis</span> dari berat
+                    bahan dibagi berat adonan per pack, dan dipakai berulang kali saat restock.
+                  </p>
+                </div>
+
                 {recipeLoading ? (
                   <p className="text-xs text-[#6B5A68] py-2">Memuat komposisi resep tersimpan...</p>
                 ) : recipeRows.length === 0 ? (
                   <EmptyState
                     title="Belum Ada Baris Resep"
-                    description="Klik Tambah Bahan untuk menyusun estimasi komposisi bahan baku."
+                    description="Klik Tambah Bahan untuk menyusun takaran bahan baku per 1 pack."
                   />
                 ) : null}
-                {recipeRows.map((row, idx) => (
-                  <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
-                    <div className="sm:col-span-7">
-                      <Select
-                        label="Bahan Baku"
-                        value={row.rawMaterialId}
-                        onChange={(e) => {
-                          const next = [...recipeRows];
-                          next[idx] = { ...next[idx], rawMaterialId: e.target.value };
-                          setRecipeRows(next);
-                        }}
-                        options={materials.map((m) => ({
-                          value: m.id,
-                          label: `${m.name} (${m.unit})`,
-                        }))}
-                      />
+
+                {recipeRows.map((row, idx) => {
+                  const mat = materials.find((m) => m.id === row.rawMaterialId);
+                  const baseUnit = mat?.unit || 'kg';
+                  const compatibleUnits = getCompatibleRecipeUnits(baseUnit);
+                  const currentUnit = compatibleUnits.includes(row.unit)
+                    ? row.unit
+                    : compatibleUnits[0];
+                  const canUsePercentage = isPercentageCompatibleUnit(baseUnit);
+                  const parsedWeight = Number(standardWeightPerPack);
+                  const parsedQty = Number(row.quantity);
+                  const baseEquivalent =
+                    Number.isFinite(parsedQty) && parsedQty > 0
+                      ? convertMaterialUnit(parsedQty, currentUnit, baseUnit)
+                      : 0;
+                  const autoPct =
+                    canUsePercentage &&
+                    Number.isFinite(parsedWeight) &&
+                    parsedWeight > 0 &&
+                    Number.isFinite(parsedQty) &&
+                    parsedQty > 0
+                      ? calculatePercentageFromQuantity(parsedWeight, parsedQty, currentUnit, baseUnit)
+                      : null;
+                  const itemCost =
+                    Number.isFinite(parsedQty) && parsedQty > 0
+                      ? calculateMaterialUnitCost(
+                          parsedQty,
+                          currentUnit,
+                          baseUnit,
+                          mat?.lastPurchaseCost ?? 0
+                        )
+                      : 0;
+
+                  return (
+                    <div
+                      key={idx}
+                      className="rounded-[14px] bg-white border border-[#EAD7E8] p-3 flex flex-col gap-2"
+                    >
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+                        <div className="sm:col-span-5">
+                          <Select
+                            label="Bahan Baku"
+                            value={row.rawMaterialId}
+                            onChange={(e) => {
+                              const nextMat = materials.find((m) => m.id === e.target.value);
+                              const nextUnits = getCompatibleRecipeUnits(nextMat?.unit || 'kg');
+                              const next = [...recipeRows];
+                              next[idx] = {
+                                ...next[idx],
+                                rawMaterialId: e.target.value,
+                                unit: nextUnits[0],
+                              };
+                              setRecipeRows(next);
+                            }}
+                            options={materials.map((m) => ({
+                              value: m.id,
+                              label: `${m.name} (Stok: ${m.unit})`,
+                            }))}
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <Select
+                            label="Satuan"
+                            value={currentUnit}
+                            onChange={(e) => {
+                              const nextUnit = e.target.value;
+                              const next = [...recipeRows];
+                              const prevQty = Number(next[idx].quantity);
+                              const convertedQty =
+                                Number.isFinite(prevQty) && prevQty > 0
+                                  ? convertMaterialUnit(prevQty, currentUnit, nextUnit)
+                                  : prevQty;
+                              next[idx] = {
+                                ...next[idx],
+                                unit: nextUnit,
+                                quantity:
+                                  Number.isFinite(convertedQty) && convertedQty > 0
+                                    ? String(convertedQty)
+                                    : next[idx].quantity,
+                              };
+                              setRecipeRows(next);
+                            }}
+                            options={compatibleUnits.map((u) => ({ value: u, label: u }))}
+                          />
+                        </div>
+                        <div className="sm:col-span-3">
+                          <Input
+                            label="Takaran / Pack"
+                            type="number"
+                            step="0.001"
+                            min={0.001}
+                            value={row.quantity}
+                            onChange={(e) => {
+                              const next = [...recipeRows];
+                              next[idx] = { ...next[idx], quantity: e.target.value };
+                              setRecipeRows(next);
+                            }}
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="md"
+                            className="w-full"
+                            onClick={() => setRecipeRows(recipeRows.filter((_, i) => i !== idx))}
+                          >
+                            Hapus
+                          </Button>
+                        </div>
+                      </div>
+                      {(autoPct !== null || (currentUnit !== baseUnit && baseEquivalent > 0) || itemCost > 0) && (
+                        <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#6B5A68]">
+                          {autoPct !== null && (
+                            <span className="inline-flex items-center rounded-full bg-[#F6ECF5] px-2 py-0.5 font-semibold text-[#572154]">
+                              Pola otomatis: {formatNumber(autoPct, 2)}%
+                            </span>
+                          )}
+                          {currentUnit !== baseUnit && baseEquivalent > 0 && (
+                            <span>
+                              Setara potong gudang:{' '}
+                              <strong className="text-[#231821]">
+                                {formatNumber(baseEquivalent, 4)} {baseUnit}
+                              </strong>{' '}
+                              per 1 pack
+                            </span>
+                          )}
+                          {mat?.lastPurchaseCost !== null && mat?.lastPurchaseCost !== undefined && mat.lastPurchaseCost > 0 && (
+                            <span>
+                              Biaya bahan:{' '}
+                              <strong className="text-[#572154]">
+                                {formatCurrency(Math.round(itemCost))}
+                              </strong>
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
-                    <div className="sm:col-span-3">
-                      <Input
-                        label="Takaran"
-                        type="number"
-                        step="0.01"
-                        min={0.01}
-                        value={row.quantity}
-                        onChange={(e) => {
-                          const next = [...recipeRows];
-                          next[idx] = { ...next[idx], quantity: e.target.value };
-                          setRecipeRows(next);
-                        }}
-                      />
+                  );
+                })}
+
+                {recipeRows.length > 0 && (() => {
+                  const parsedWeight = Number(standardWeightPerPack);
+                  const totalWeight =
+                    Number.isFinite(parsedWeight) && parsedWeight > 0
+                      ? recipeRows.reduce((sum, r) => {
+                          const mat = materials.find((m) => m.id === r.rawMaterialId);
+                          const baseUnit = mat?.unit || 'kg';
+                          if (!isPercentageCompatibleUnit(baseUnit)) return sum;
+                          const smallUnit = baseUnit.toLowerCase() === 'liter' ? 'ml' : 'gram';
+                          const qty = Number(r.quantity);
+                          if (!Number.isFinite(qty) || qty <= 0) return sum;
+                          return sum + convertMaterialUnit(qty, r.unit, smallUnit);
+                        }, 0)
+                      : 0;
+                  const totalPct =
+                    Number.isFinite(parsedWeight) && parsedWeight > 0
+                      ? (totalWeight / parsedWeight) * 100
+                      : 0;
+                  const hppSummary = calculateProductRecipeHpp(
+                    recipeRows.map((r) => {
+                      const mat = materials.find((m) => m.id === r.rawMaterialId);
+                      const baseUnit = mat?.unit || 'kg';
+                      return {
+                        quantity: Number(r.quantity) || 0,
+                        recipeUnit: r.unit,
+                        materialBaseUnit: baseUnit,
+                        costPerBaseUnit: mat?.lastPurchaseCost ?? 0,
+                      };
+                    }),
+                    Number(sellingPrice) || 0
+                  );
+                  return (
+                    <div className="flex flex-col gap-2">
+                      {Number.isFinite(parsedWeight) && parsedWeight > 0 && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] bg-white border border-[#EAD7E8] px-3 py-2 text-xs text-[#6B5A68]">
+                          <span>Total Berat Bahan Adonan Terinput:</span>
+                          <span className="font-bold text-[#572154] tabular-nums">
+                            {formatNumber(totalWeight, 2)} g / {formatNumber(parsedWeight, 2)} g ({formatNumber(totalPct, 2)}%)
+                          </span>
+                        </div>
+                      )}
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 rounded-[12px] bg-white border border-[#DFC8DD] p-3 text-xs">
+                        <div>
+                          <p className="text-[#6B5A68]">Estimasi HPP / 1 {unit || 'pack'}</p>
+                          <p className="text-sm font-bold text-[#231821] tabular-nums mt-0.5">
+                            {formatCurrency(hppSummary.hppPerUnit)}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-[#6B5A68]">Harga Jual / 1 {unit || 'pack'}</p>
+                          <p className="text-sm font-bold text-[#231821] tabular-nums mt-0.5">
+                            {formatCurrency(Number(sellingPrice) || 0)}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-[#6B5A68]">Estimasi Laba Kotor / {unit || 'pack'}</p>
+                          <p
+                            className={`text-sm font-bold tabular-nums mt-0.5 ${
+                              hppSummary.grossProfitPerUnit >= 0 ? 'text-[#156C3B]' : 'text-[#BA1A1A]'
+                            }`}
+                          >
+                            {formatCurrency(hppSummary.grossProfitPerUnit)} ({hppSummary.grossMarginPercent}%)
+                          </p>
+                        </div>
+                      </div>
                     </div>
-                    <div className="sm:col-span-2">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="md"
-                        className="w-full"
-                        onClick={() => setRecipeRows(recipeRows.filter((_, i) => i !== idx))}
-                      >
-                        Hapus
-                      </Button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })()}
+
                 <Button
                   type="button"
                   variant="ghost"
                   size="sm"
-                  onClick={() =>
+                  onClick={() => {
+                    const defaultMat =
+                      materials.find((m) => !recipeRows.some((r) => r.rawMaterialId === m.id)) ||
+                      materials[0];
+                    const defaultUnits = getCompatibleRecipeUnits(defaultMat?.unit || 'kg');
                     setRecipeRows([
                       ...recipeRows,
-                      { rawMaterialId: materials[0]?.id || '', quantity: '1' },
-                    ])
-                  }
+                      {
+                        rawMaterialId: defaultMat?.id || '',
+                        quantity: defaultUnits[0] === 'gram' || defaultUnits[0] === 'ml' ? '50' : '1',
+                        unit: defaultUnits[0],
+                        percentage: '',
+                      },
+                    ]);
+                  }}
                   disabled={materials.length === 0}
                   leftIcon={<IconPlus size={14} />}
                 >
