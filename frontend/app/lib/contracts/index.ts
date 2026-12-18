@@ -100,6 +100,7 @@ export interface ProductDTO {
   categoryId: string;
   categoryName: string;
   sellingPrice: number;
+  estimatedHpp?: number | null;
   unit: string;
   stock: number;
   minStock: number;
@@ -117,6 +118,28 @@ export interface RawMaterialDTO {
   stock: number;
   minStock: number;
   lastPurchaseCost: number | null;
+}
+
+export interface RawMaterialSaveInput {
+  id?: string;
+  code: string;
+  name: string;
+  unit: string;
+  initialStock?: number;
+  minStock: number;
+  costPerUnit: number;
+}
+
+export interface ProductRecipeItemDTO {
+  rawMaterialId: string;
+  quantity: number;
+  unit: string;
+  percentage: number | null;
+}
+
+export interface ProductRecipeDTO {
+  standardWeightPerPack: number;
+  items: ProductRecipeItemDTO[];
 }
 
 export interface StockMovementDTO {
@@ -152,6 +175,7 @@ export interface ProductionInput {
   materials: Array<{
     rawMaterialId: string;
     actualQuantity: number;
+    unit?: string;
   }>;
   notes?: string;
   idempotencyKey: string;
@@ -362,6 +386,7 @@ export interface ProductSaveInput {
   name: string;
   categoryId: string;
   sellingPrice: number;
+  estimatedHpp?: number | null;
   unit: string;
   minStock: number;
   imageUrl?: string;

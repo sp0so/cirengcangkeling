@@ -6,9 +6,16 @@ import { useIsolatedSandboxPreview } from '../../../lib/useIsolatedSandboxPrevie
 import { ownerService } from '@backend/services/ownerService';
 import type {
   ProductDTO,
+  ProductRecipeDTO,
   RawMaterialDTO,
   StockMovementDTO,
 } from '../../../lib/contracts';
+import {
+  calculateProductRecipeHpp,
+  calculateRecipeMaterialRequirement,
+  convertMaterialUnit,
+  getCompatibleRecipeUnits,
+} from '../../../lib/calculations';
 import {
   createIdempotencyKey,
   formatCurrency,
@@ -50,6 +57,17 @@ export default function OwnerInventoryPage() {
   const [purchaseOpen, setPurchaseOpen] = useState(false);
   const [productionOpen, setProductionOpen] = useState(false);
   const [adjustOpen, setAdjustOpen] = useState(false);
+  const [rawMatModalOpen, setRawMatModalOpen] = useState(false);
+
+  // Raw Material (Bahan Mentah) form
+  const [rmCode, setRmCode] = useState('');
+  const [rmName, setRmName] = useState('');
+  const [rmUnit, setRmUnit] = useState('kg');
+  const [rmInitialStock, setRmInitialStock] = useState('0');
+  const [rmMinStock, setRmMinStock] = useState('5');
+  const [rmCostPerUnit, setRmCostPerUnit] = useState('0');
+  const [rmLoading, setRmLoading] = useState(false);
+  const [rmError, setRmError] = useState<string | null>(null);
 
   // Purchase form
   const [purItemType, setPurItemType] = useState<'raw_material' | 'finished_good'>('raw_material');
@@ -63,11 +81,18 @@ export default function OwnerInventoryPage() {
   const [purLoading, setPurLoading] = useState(false);
   const [purError, setPurError] = useState<string | null>(null);
 
-  // Production form (Hybrid: recipe optional + manual raw materials)
+  // Production form (Hybrid: recipe optional + percentage auto-fill + manual raw materials)
   const [prodProductId, setProdProductId] = useState('');
   const [prodActualOutput, setProdActualOutput] = useState('20');
+  const [prodLoadedRecipe, setProdLoadedRecipe] = useState<ProductRecipeDTO | null>(null);
   const [prodMaterials, setProdMaterials] = useState<
-    Array<{ rowKey: string; rawMaterialId: string; actualQuantity: string }>
+    Array<{
+      rowKey: string;
+      rawMaterialId: string;
+      actualQuantity: string;
+      unit: string;
+      percentage: number | null;
+    }>
   >([]);
   const [prodNotes, setProdNotes] = useState('');
   const [prodIdempotency, setProdIdempotency] = useState('');
@@ -132,48 +157,101 @@ export default function OwnerInventoryPage() {
     setPurchaseOpen(true);
   };
 
+  const buildProductionRowsFromRecipe = useCallback(
+    (recipe: ProductRecipeDTO, packCount: number) => {
+      const safePackCount = Number.isFinite(packCount) && packCount > 0 ? packCount : 1;
+      return recipe.items.map((item) => {
+        const mat = materials.find((m) => m.id === item.rawMaterialId);
+        const baseUnit = mat?.unit || item.unit || 'kg';
+        const req = calculateRecipeMaterialRequirement({
+          packCount: safePackCount,
+          standardWeightPerPack: recipe.standardWeightPerPack,
+          percentage: item.percentage,
+          quantityPerPack: item.quantity,
+          recipeUnit: item.unit,
+          materialBaseUnit: baseUnit,
+        });
+        return {
+          rowKey: createIdempotencyKey('mat'),
+          rawMaterialId: item.rawMaterialId,
+          actualQuantity: String(req.recipeQuantity),
+          unit: req.recipeUnit,
+          percentage: item.percentage,
+        };
+      });
+    },
+    [materials]
+  );
+
   const loadRecipeForProduction = useCallback(
     async (productId: string, outputQty: number) => {
       const target = products.find((p) => p.id === productId);
+      const defaultMat = materials[0];
       if (!target?.hasRecipe || isDevPreview) {
+        setProdLoadedRecipe(null);
         setProdMaterials(
-          materials[0]
-            ? [{ rowKey: createIdempotencyKey('mat'), rawMaterialId: materials[0].id, actualQuantity: '2' }]
+          defaultMat
+            ? [
+                {
+                  rowKey: createIdempotencyKey('mat'),
+                  rawMaterialId: defaultMat.id,
+                  actualQuantity: '2',
+                  unit: defaultMat.unit,
+                  percentage: null,
+                },
+              ]
             : []
         );
         return;
       }
 
       try {
-        const recipeItems = await ownerService.getProductRecipe(productId);
-        if (recipeItems.length > 0) {
-          const multiplier = Number.isFinite(outputQty) && outputQty > 0 ? outputQty : 1;
-          setProdMaterials(
-            recipeItems.map((item) => ({
-              rowKey: createIdempotencyKey('mat'),
-              rawMaterialId: item.rawMaterialId,
-              actualQuantity: String(Number((item.quantity * multiplier).toFixed(3))),
-            }))
-          );
+        const recipe = await ownerService.getProductRecipe(productId);
+        if (recipe.items.length > 0) {
+          setProdLoadedRecipe(recipe);
+          setProdMaterials(buildProductionRowsFromRecipe(recipe, outputQty));
           return;
         }
+        setProdLoadedRecipe(null);
       } catch {
+        setProdLoadedRecipe(null);
         showToast('Resep produk gagal dimuat; silakan isi pemakaian bahan baku secara manual.', 'warning');
       }
 
       setProdMaterials(
-        materials[0]
-          ? [{ rowKey: createIdempotencyKey('mat'), rawMaterialId: materials[0].id, actualQuantity: '2' }]
+        defaultMat
+          ? [
+              {
+                rowKey: createIdempotencyKey('mat'),
+                rawMaterialId: defaultMat.id,
+                actualQuantity: '2',
+                unit: defaultMat.unit,
+                percentage: null,
+              },
+            ]
           : []
       );
     },
-    [products, materials, isDevPreview, showToast]
+    [products, materials, isDevPreview, showToast, buildProductionRowsFromRecipe]
   );
+
+  const openRawMaterialModal = () => {
+    const nextIdx = materials.length + 1;
+    setRmCode(`RM-${String(nextIdx).padStart(3, '0')}`);
+    setRmName('');
+    setRmUnit('kg');
+    setRmInitialStock('0');
+    setRmMinStock('5');
+    setRmCostPerUnit('0');
+    setRmError(null);
+    setRawMatModalOpen(true);
+  };
 
   const openProductionModal = () => {
     const defaultProdId = products[0]?.id || '';
     setProdProductId(defaultProdId);
     setProdActualOutput('20');
+    setProdLoadedRecipe(null);
     setProdNotes('');
     setProdIdempotency(createIdempotencyKey('prd'));
     setProdError(null);
@@ -284,6 +362,16 @@ export default function OwnerInventoryPage() {
         setProdError('Jumlah pemakaian setiap bahan baku harus lebih besar dari 0.');
         return;
       }
+      const mat = materials.find((m) => m.id === row.rawMaterialId);
+      if (mat) {
+        const baseQty = convertMaterialUnit(qty, row.unit || mat.unit, mat.unit);
+        if (baseQty > mat.stock) {
+          setProdError(
+            `Stok "${mat.name}" tidak cukup: butuh ${formatNumber(baseQty, 3)} ${mat.unit}, tersedia ${formatNumber(mat.stock, 3)} ${mat.unit}.`
+          );
+          return;
+        }
+      }
     }
 
     if (process.env.NODE_ENV === 'development' && isDevPreview) {
@@ -299,6 +387,7 @@ export default function OwnerInventoryPage() {
         materials: prodMaterials.map((m) => ({
           rawMaterialId: m.rawMaterialId,
           actualQuantity: Number(m.actualQuantity),
+          unit: m.unit,
         })),
         notes: prodNotes,
         idempotencyKey: prodIdempotency,
@@ -310,6 +399,71 @@ export default function OwnerInventoryPage() {
       setProdError(err instanceof Error ? err.message : 'Gagal mencatat produksi.');
     } finally {
       setProdLoading(false);
+    }
+  };
+
+  const handleSubmitRawMaterial = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (rmLoading) return;
+    setRmError(null);
+
+    const trimmedCode = rmCode.trim().toUpperCase();
+    const trimmedName = rmName.trim();
+    const trimmedUnit = rmUnit.trim().toLowerCase();
+    const parsedInitial = rmInitialStock.trim() === '' ? 0 : Number(rmInitialStock);
+    const parsedMin = rmMinStock.trim() === '' ? 0 : Number(rmMinStock);
+    const parsedCost = rmCostPerUnit.trim() === '' ? 0 : Number(rmCostPerUnit);
+
+    if (!trimmedCode || !trimmedName || !trimmedUnit) {
+      setRmError('Kode, nama bahan baku, dan satuan gudang wajib diisi.');
+      return;
+    }
+    if (!Number.isFinite(parsedInitial) || parsedInitial < 0) {
+      setRmError('Stok awal tidak boleh bernilai negatif.');
+      return;
+    }
+    if (!Number.isFinite(parsedMin) || parsedMin < 0) {
+      setRmError('Batas stok minimum tidak boleh bernilai negatif.');
+      return;
+    }
+    if (!Number.isFinite(parsedCost) || parsedCost < 0) {
+      setRmError('Harga per satuan tidak boleh bernilai negatif.');
+      return;
+    }
+
+    if (process.env.NODE_ENV === 'development' && isDevPreview) {
+      const sandboxMat: RawMaterialDTO = {
+        id: `sandbox-rm-${Date.now()}`,
+        code: trimmedCode,
+        name: trimmedName,
+        unit: trimmedUnit,
+        stock: parsedInitial,
+        minStock: parsedMin,
+        lastPurchaseCost: parsedCost,
+      };
+      setMaterials((prev) => [...prev, sandboxMat]);
+      setRawMatModalOpen(false);
+      showToast('Bahan baku simulasi ditambahkan ke daftar lokal.', 'info');
+      return;
+    }
+
+    setRmLoading(true);
+    try {
+      await ownerService.saveRawMaterial({
+        code: trimmedCode,
+        name: trimmedName,
+        unit: trimmedUnit,
+        initialStock: parsedInitial,
+        minStock: parsedMin,
+        costPerUnit: parsedCost,
+      });
+      showToast(`Bahan baku "${trimmedName}" berhasil ditambahkan ke persediaan.`, 'success');
+      setRawMatModalOpen(false);
+      await loadData();
+    } catch (err) {
+      setRmError(err instanceof Error ? err.message : 'Gagal menyimpan bahan baku.');
+    } finally {
+      setRmLoading(false);
     }
   };
 
@@ -375,7 +529,7 @@ export default function OwnerInventoryPage() {
       align: 'right',
       render: (row) => (
         <span className="font-semibold text-[#231821] tabular-nums">
-          {formatNumber(row.stock, 2)} {row.unit}
+          {formatNumber(row.stock, 3)} {row.unit}
         </span>
       ),
     },
@@ -489,7 +643,7 @@ export default function OwnerInventoryPage() {
             row.delta >= 0 ? 'text-[#156C3B]' : 'text-[#BA1A1A]'
           }`}
         >
-          {row.delta > 0 ? `+${formatNumber(row.delta, 2)}` : formatNumber(row.delta, 2)}
+          {row.delta > 0 ? `+${formatNumber(row.delta, 3)}` : formatNumber(row.delta, 3)}
         </span>
       ),
     },
@@ -499,7 +653,7 @@ export default function OwnerInventoryPage() {
       align: 'right',
       render: (row) => (
         <span className="text-xs font-medium text-[#231821] tabular-nums">
-          {formatNumber(row.previousStock, 2)} → {formatNumber(row.currentStock, 2)}
+          {formatNumber(row.previousStock, 3)} → {formatNumber(row.currentStock, 3)}
         </span>
       ),
     },
@@ -522,6 +676,14 @@ export default function OwnerInventoryPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <Button
+            variant="outline"
+            size="md"
+            onClick={openRawMaterialModal}
+            leftIcon={<IconPlus size={16} aria-hidden="true" />}
+          >
+            Tambah Bahan Baku
+          </Button>
           <Button
             variant="primary"
             size="md"
@@ -730,14 +892,31 @@ export default function OwnerInventoryPage() {
               }))}
             />
             <Input
-              label="Jumlah Hasil Produksi Aktual"
+              label="Jumlah Pack yang Di-restock (Hasil Produksi)"
               type="number"
               min={1}
               required
               value={prodActualOutput}
-              onChange={(e) => setProdActualOutput(e.target.value)}
+              onChange={(e) => {
+                const nextVal = e.target.value;
+                setProdActualOutput(nextVal);
+                const parsed = Number(nextVal);
+                if (prodLoadedRecipe && prodLoadedRecipe.items.length > 0 && Number.isFinite(parsed) && parsed > 0) {
+                  setProdMaterials(buildProductionRowsFromRecipe(prodLoadedRecipe, parsed));
+                }
+              }}
             />
           </div>
+
+          {prodLoadedRecipe && prodLoadedRecipe.items.length > 0 && (
+            <div className="rounded-[14px] bg-[#F6ECF5] border border-[#DFC8DD] px-4 py-2.5 text-xs text-[#572154]">
+              <span className="font-semibold">Isi Otomatis Aktif:</span>{' '}
+              {prodLoadedRecipe.standardWeightPerPack > 0
+                ? `Mengikuti pola persentase resep (standar ${formatNumber(prodLoadedRecipe.standardWeightPerPack)} gram/pack). `
+                : 'Mengikuti komposisi resep standar per pack. '}
+              Ubah jumlah pack di atas untuk menghitung ulang kebutuhan bahan baku secara otomatis.
+            </div>
+          )}
 
           <div className="rounded-[18px] bg-[#FAF5FA] border border-[#EAD7E8] p-4 flex flex-col gap-3">
             <div className="flex items-center justify-between gap-2">
@@ -748,63 +927,175 @@ export default function OwnerInventoryPage() {
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() =>
+                onClick={() => {
+                  const defaultMat =
+                    materials.find((m) => !prodMaterials.some((pm) => pm.rawMaterialId === m.id)) ||
+                    materials[0];
+                  const defaultUnit = getCompatibleRecipeUnits(defaultMat?.unit || 'kg')[0];
                   setProdMaterials([
                     ...prodMaterials,
-                    { rowKey: createIdempotencyKey('mat'), rawMaterialId: materials[0]?.id || '', actualQuantity: '1' },
-                  ])
-                }
+                    {
+                      rowKey: createIdempotencyKey('mat'),
+                      rawMaterialId: defaultMat?.id || '',
+                      actualQuantity: defaultUnit === 'gram' || defaultUnit === 'ml' ? '100' : '1',
+                      unit: defaultUnit,
+                      percentage: null,
+                    },
+                  ]);
+                }}
                 disabled={materials.length === 0}
                 leftIcon={<IconPlus size={14} />}
               >
                 Tambah Bahan
               </Button>
             </div>
-            {prodMaterials.map((row, idx) => (
-              <div key={row.rowKey} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
-                <div className="sm:col-span-7">
-                  <Select
-                    label="Bahan Baku"
-                    value={row.rawMaterialId}
-                    onChange={(e) => {
-                      const next = [...prodMaterials];
-                      next[idx] = { ...next[idx], rawMaterialId: e.target.value };
-                      setProdMaterials(next);
-                    }}
-                    options={materials.map((m) => ({
-                      value: m.id,
-                      label: `${m.name} (Sisa ${formatNumber(m.stock, 2)} ${m.unit})`,
-                    }))}
-                  />
+            {prodMaterials.map((row, idx) => {
+              const mat = materials.find((m) => m.id === row.rawMaterialId);
+              const baseUnit = mat?.unit || 'kg';
+              const compatibleUnits = getCompatibleRecipeUnits(baseUnit);
+              const currentUnit = compatibleUnits.includes(row.unit)
+                ? row.unit
+                : compatibleUnits[0];
+              const parsedQty = Number(row.actualQuantity);
+              const baseQty =
+                Number.isFinite(parsedQty) && parsedQty > 0
+                  ? convertMaterialUnit(parsedQty, currentUnit, baseUnit)
+                  : 0;
+              const isInsufficient = mat ? baseQty > mat.stock : false;
+
+              return (
+                <div
+                  key={row.rowKey}
+                  className="rounded-[14px] bg-white border border-[#EAD7E8] p-3 flex flex-col gap-2"
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+                    <div className="sm:col-span-5">
+                      <Select
+                        label="Bahan Baku"
+                        value={row.rawMaterialId}
+                        onChange={(e) => {
+                          const nextMat = materials.find((m) => m.id === e.target.value);
+                          const nextUnits = getCompatibleRecipeUnits(nextMat?.unit || 'kg');
+                          const next = [...prodMaterials];
+                          next[idx] = {
+                            ...next[idx],
+                            rawMaterialId: e.target.value,
+                            unit: nextUnits[0],
+                            percentage: null,
+                          };
+                          setProdMaterials(next);
+                        }}
+                        options={materials.map((m) => ({
+                          value: m.id,
+                          label: `${m.name} (Sisa ${formatNumber(m.stock, 3)} ${m.unit})`,
+                        }))}
+                      />
+                    </div>
+                    <div className="sm:col-span-3">
+                      <Input
+                        label="Qty Terpakai"
+                        type="number"
+                        step="0.001"
+                        min={0.001}
+                        value={row.actualQuantity}
+                        onChange={(e) => {
+                          const next = [...prodMaterials];
+                          next[idx] = { ...next[idx], actualQuantity: e.target.value };
+                          setProdMaterials(next);
+                        }}
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <Select
+                        label="Satuan"
+                        value={currentUnit}
+                        onChange={(e) => {
+                          const nextUnit = e.target.value;
+                          const prevQty = Number(row.actualQuantity);
+                          const converted =
+                            Number.isFinite(prevQty) && prevQty > 0
+                              ? convertMaterialUnit(prevQty, currentUnit, nextUnit)
+                              : prevQty;
+                          const next = [...prodMaterials];
+                          next[idx] = {
+                            ...next[idx],
+                            unit: nextUnit,
+                            actualQuantity:
+                              Number.isFinite(converted) && converted > 0
+                                ? String(converted)
+                                : row.actualQuantity,
+                          };
+                          setProdMaterials(next);
+                        }}
+                        options={compatibleUnits.map((u) => ({ value: u, label: u }))}
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="md"
+                        className="w-full"
+                        onClick={() => setProdMaterials(prodMaterials.filter((_, i) => i !== idx))}
+                      >
+                        Hapus
+                      </Button>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <div className="flex items-center gap-2 text-[#6B5A68]">
+                      {row.percentage !== null && (
+                        <Badge tone="primary">Pola {formatNumber(row.percentage, 2)}%</Badge>
+                      )}
+                      <span>
+                        Potong stok persediaan:{' '}
+                        <strong className={isInsufficient ? 'text-[#BA1A1A]' : 'text-[#231821]'}>
+                          {formatNumber(baseQty, 4)} {baseUnit}
+                        </strong>
+                        {mat ? ` (Tersedia: ${formatNumber(mat.stock, 3)} ${baseUnit})` : ''}
+                      </span>
+                    </div>
+                    {isInsufficient && (
+                      <span className="font-semibold text-[#BA1A1A]">Stok tidak mencukupi!</span>
+                    )}
+                  </div>
                 </div>
-                <div className="sm:col-span-3">
-                  <Input
-                    label="Qty Terpakai"
-                    type="number"
-                    step="0.01"
-                    min={0.01}
-                    value={row.actualQuantity}
-                    onChange={(e) => {
-                      const next = [...prodMaterials];
-                      next[idx] = { ...next[idx], actualQuantity: e.target.value };
-                      setProdMaterials(next);
-                    }}
-                  />
+              );
+            })}
+          </div>
+
+          {prodMaterials.length > 0 && (() => {
+            const batchCost = calculateProductRecipeHpp(
+              prodMaterials.map((m) => {
+                const mat = materials.find((item) => item.id === m.rawMaterialId);
+                return {
+                  quantity: Number(m.actualQuantity) || 0,
+                  recipeUnit: m.unit || mat?.unit || 'kg',
+                  materialBaseUnit: mat?.unit || 'kg',
+                  costPerBaseUnit: mat?.lastPurchaseCost ?? 0,
+                };
+              }),
+              0
+            );
+            const packs = Math.max(1, Math.round(Number(prodActualOutput) || 1));
+            const estHppPerPack = Math.round(batchCost.hppPerUnit / packs);
+            return (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-[14px] bg-white border border-[#EAD7E8] px-4 py-3 text-xs">
+                <div>
+                  <p className="text-[#6B5A68]">Estimasi Total Biaya Bahan Batch</p>
+                  <p className="text-sm font-bold text-[#231821] tabular-nums mt-0.5">
+                    {formatCurrency(batchCost.hppPerUnit)}
+                  </p>
                 </div>
-                <div className="sm:col-span-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="md"
-                    className="w-full"
-                    onClick={() => setProdMaterials(prodMaterials.filter((_, i) => i !== idx))}
-                  >
-                    Hapus
-                  </Button>
+                <div>
+                  <p className="text-[#6B5A68]">Estimasi HPP per 1 Pack ({packs} pack)</p>
+                  <p className="text-sm font-bold text-[#572154] tabular-nums mt-0.5">
+                    {formatCurrency(estHppPerPack)}
+                  </p>
                 </div>
               </div>
-            ))}
-          </div>
+            );
+          })()}
 
           <Input
             label="Catatan Batch (Opsional)"
@@ -904,6 +1195,81 @@ export default function OwnerInventoryPage() {
             </Button>
             <Button type="submit" variant="primary" loading={adjLoading} loadingText="Menyimpan...">
               Simpan Penyesuaian
+            </Button>
+          </div>
+        </form>
+      </Dialog>
+      {/* Modal 4: Tambah Bahan Baku (Bahan Mentah) */}
+      <Dialog
+        open={rawMatModalOpen}
+        onClose={() => setRawMatModalOpen(false)}
+        title="Tambah Bahan Baku / Bahan Mentah"
+        description="Daftarkan bahan mentah baru ke persediaan (misal dalam satuan kg atau liter). Saat produksi, pemakaian dalam gram atau ml akan otomatis mengonversi dan mengurangi stok ini."
+      >
+        <form onSubmit={handleSubmitRawMaterial} className="flex flex-col gap-4">
+          {rmError && (
+            <div role="alert" className="rounded-[14px] bg-[#FCE8E6] border border-[#BA1A1A]/30 px-4 py-3 text-xs font-medium text-[#93000A]">
+              {rmError}
+            </div>
+          )}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Input
+              label="Kode Bahan Baku"
+              required
+              value={rmCode}
+              onChange={(e) => setRmCode(e.target.value)}
+              placeholder="Contoh: RM-001"
+            />
+            <Select
+              label="Satuan Gudang"
+              value={rmUnit}
+              onChange={(e) => setRmUnit(e.target.value)}
+              options={[
+                { value: 'kg', label: 'kg (Kilogram)' },
+                { value: 'liter', label: 'liter (Liter)' },
+                { value: 'pcs', label: 'pcs (Buah/Lembar)' },
+                { value: 'pack', label: 'pack (Kemasan)' },
+              ]}
+            />
+          </div>
+          <Input
+            label="Nama Bahan Baku"
+            required
+            value={rmName}
+            onChange={(e) => setRmName(e.target.value)}
+            placeholder="Contoh: Tepung Tapioka"
+          />
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <Input
+              label={`Stok Awal (${rmUnit})`}
+              type="number"
+              step="0.001"
+              min={0}
+              value={rmInitialStock}
+              onChange={(e) => setRmInitialStock(e.target.value)}
+            />
+            <Input
+              label={`Batas Minimum (${rmUnit})`}
+              type="number"
+              step="0.001"
+              min={0}
+              value={rmMinStock}
+              onChange={(e) => setRmMinStock(e.target.value)}
+            />
+            <Input
+              label={`Harga / ${rmUnit} (Rp)`}
+              type="number"
+              min={0}
+              value={rmCostPerUnit}
+              onChange={(e) => setRmCostPerUnit(e.target.value)}
+            />
+          </div>
+          <div className="flex justify-end gap-2.5 pt-2 border-t border-[#EAD7E8]">
+            <Button type="button" variant="outline" onClick={() => setRawMatModalOpen(false)}>
+              Batal
+            </Button>
+            <Button type="submit" variant="primary" loading={rmLoading} loadingText="Menyimpan...">
+              Simpan Bahan Baku
             </Button>
           </div>
         </form>

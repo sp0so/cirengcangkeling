@@ -1,5 +1,5 @@
 import { createClient } from '@backend/supabase/client';
-import { formatSequentialCode } from '@/app/lib/calculations';
+import { formatSequentialCode } from '@backend/script';
 import { getJakartaDateString } from '@/app/lib/formatters';
 import type {
   CheckoutInput,
