@@ -103,12 +103,17 @@ export default function OwnerSalesPage() {
       setForceError('Alasan force close wajib diisi.');
       return;
     }
+    const parsedForceCash = Number(forceActualCash);
+    if (forceActualCash.trim() === '' || !Number.isFinite(parsedForceCash) || parsedForceCash < 0) {
+      setForceError('Kas fisik aktual wajib diisi dengan angka 0 atau lebih.');
+      return;
+    }
 
     setForceLoading(true);
     try {
       await cashierService.closeShift(
         forceShift.id,
-        Number(forceActualCash),
+        parsedForceCash,
         undefined,
         true,
         forceReason

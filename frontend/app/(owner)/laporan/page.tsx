@@ -17,6 +17,7 @@ import {
   formatExpenseCategoryLabel,
   formatMovementTypeLabel,
   formatNumber,
+  getJakartaDateRange,
 } from '../../lib/formatters';
 import { useSessionAndToast } from '../../lib/state/SessionContext';
 import { Card } from '../../components/ui/Card';
@@ -31,14 +32,7 @@ import { IconDownload, IconPrint } from '../../components/Icons';
 type ReportTab = 'penjualan' | 'pengadaan' | 'persediaan' | 'produksi' | 'keuangan';
 
 function createInitialFilter(): ReportFilter {
-  const now = new Date();
-  const start = new Date(now);
-  start.setDate(1);
-  return {
-    preset: 'month',
-    startDate: start.toISOString().slice(0, 10),
-    endDate: now.toISOString().slice(0, 10),
-  };
+  return getJakartaDateRange('month');
 }
 
 export default function OwnerReportsPage() {
@@ -269,16 +263,14 @@ export default function OwnerReportsPage() {
               value={filter.preset}
               onChange={(e) => {
                 const p = e.target.value as ReportFilter['preset'];
-                const now = new Date();
-                const end = now.toISOString().slice(0, 10);
-                const start = new Date(now);
-                if (p === '7d') start.setDate(now.getDate() - 6);
-                else if (p === 'month') start.setDate(1);
+                if (p === 'custom') {
+                  setFilter((prev) => ({ ...prev, preset: p }));
+                  return;
+                }
+                const range = getJakartaDateRange(p);
                 setFilter((prev) => ({
                   ...prev,
-                  preset: p,
-                  startDate: p === 'custom' ? prev.startDate : start.toISOString().slice(0, 10),
-                  endDate: p === 'custom' ? prev.endDate : end,
+                  ...range,
                 }));
               }}
               options={[
